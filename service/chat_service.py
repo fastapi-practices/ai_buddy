@@ -265,16 +265,15 @@ class AIBuddyChatService:
                     followup.message_id = assistant_message_id
                     followup.dispatch_committed = True
                 await ai_buddy_conversation_service.refresh_last_message(db=session, conversation_id=conversation_id)
-                state = await ai_buddy_conversation_service.get_chat_state(
-                    db=session,
-                    conversation_id=conversation_id,
-                    user_id=user_id,
-                    must_exist=True,
-                    require_messages=True,
-                )
-                message_history = filter_history_model_messages(state.model_messages)
                 if not coding:
                     assert agent_session is not None
+                    state = await ai_buddy_conversation_service.get_chat_state(
+                        db=session,
+                        conversation_id=conversation_id,
+                        user_id=user_id,
+                        must_exist=True,
+                        require_messages=True,
+                    )
                     persistence = CompletionPersistenceContext(
                         conversation_id=conversation_id,
                         user_id=user_id,
@@ -287,7 +286,7 @@ class AIBuddyChatService:
                         agent=agent,
                         run_context=run_context,
                         accept=accept,
-                        message_history=message_history,
+                        message_history=filter_history_model_messages(state.model_messages),
                         persistence=persistence,
                     )
             if coding:

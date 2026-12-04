@@ -1,13 +1,17 @@
 import hashlib
 import json
 
+from dataclasses import replace
 from typing import Any
 
+from pydantic_ai import RunContext
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai_harness.step_persistence import (
     ContinuableSnapshot,
     RunRecord,
     StepEvent,
+    StepPersistence,
     ToolEffectRecord,
 )
 from sqlalchemy.exc import IntegrityError
@@ -18,12 +22,28 @@ from backend.plugin.ai_buddy.crud.crud_step_message import ai_buddy_step_message
 from backend.plugin.ai_buddy.crud.crud_step_run import ai_buddy_step_run_dao
 from backend.plugin.ai_buddy.crud.crud_step_snapshot import ai_buddy_step_snapshot_dao
 from backend.plugin.ai_buddy.crud.crud_step_tool_effect import ai_buddy_step_tool_effect_dao
+from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps
 from backend.plugin.ai_buddy.model.step_event import AIBuddyStepEvent
 from backend.plugin.ai_buddy.model.step_message import AIBuddyStepMessage
 from backend.plugin.ai_buddy.model.step_run import AIBuddyStepRun
 from backend.plugin.ai_buddy.model.step_snapshot import AIBuddyStepSnapshot
 from backend.plugin.ai_buddy.model.step_tool_effect import AIBuddyStepToolEffect
 from backend.plugin.ai_buddy.service.media_service import decode_model_message_payloads, encode_model_message_payloads
+
+
+class BuddyStepPersistence(StepPersistence[ChatAgentDeps]):
+    """在 SDK 步骤日志中记录聊天占位与本次模型运行的关联"""
+
+    async def for_run(self, ctx: RunContext[ChatAgentDeps]) -> AbstractCapability[ChatAgentDeps]:
+        """向 SDK 提供符合数据库列宽的运行键，并保存原始运行 ID"""
+        if ctx.run_id is None:
+            return await super().for_run(ctx)
+        metadata = {**self.metadata, 'agent_run_id': ctx.run_id}
+        if isinstance(ctx.deps, ChatAgentDeps) and ctx.deps.assistant_message_id is not None:
+            metadata['assistant_message_id'] = str(ctx.deps.assistant_message_id)
+        identity = json.dumps([self.agent_name, ctx.conversation_id, ctx.run_id])
+        bound = replace(self, run_id=self.run_id or hashlib.sha256(identity.encode()).hexdigest(), metadata=metadata)
+        return await StepPersistence.for_run(bound, ctx)
 
 
 def _run_record(row: AIBuddyStepRun) -> RunRecord:

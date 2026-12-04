@@ -465,23 +465,14 @@ class AIBuddyConversationService:
         conversation = await ai_buddy_conversation_dao.get_by_conversation_id(db, conversation_id)
         if conversation is None:
             return
-        rows = list(await ai_buddy_message_dao.get_all_by_message_index(db, conversation_id))
-        preview = None
-        message_time = None
-        for row in reversed(rows):
-            if row.role == 'system' and (row.turn_context or {}).get('branch_pending'):
-                continue
-            payloads = get_message_row_model_message_payloads(row)
-            if row.status == AIBuddyMessageStatus.pending and not payloads:
-                continue
-            preview = normalize_message_preview(text=extract_payload_preview_text(payloads))
-            message_time = row.created_time
-            break
+        row = await ai_buddy_message_dao.get_latest_visible(db, conversation_id)
+        payloads = get_message_row_model_message_payloads(row) if row is not None else []
+        preview = normalize_message_preview(text=extract_payload_preview_text(payloads)) if row is not None else None
         await ai_buddy_conversation_dao.update_last_message(
             db,
             conversation.id,
             preview=preview,
-            message_time=message_time,
+            message_time=row.created_time if row is not None else None,
         )
 
     async def get_chat_state(

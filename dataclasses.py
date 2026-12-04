@@ -241,6 +241,7 @@ class ChatAgentDeps:
     conversation_id: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
     publish_user_input: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    assistant_message_id: int | None = None
 
 
 @dataclass(slots=True)
@@ -325,16 +326,24 @@ class CompletionPersistenceContext:
 
 
 @dataclass(frozen=True, slots=True)
+class RegenerationPlan:
+    """重生成成功时要提交的编辑和消息范围"""
+
+    user_message_id: int
+    replacement_text: str | None = None
+    replace_start_index: int | None = None
+    replace_end_index: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class RegenerationPersistenceContext:
     """重生成完成持久化上下文"""
 
     conversation_id: str
     user_id: int
     forwarded_props: AIBuddyForwardedPropsParam
-    assistant_message_id: int | None = None
-    insert_before_index: int | None = None
-    replace_start_index: int | None = None
-    replace_end_index: int | None = None
+    assistant_message_id: int
+    plan: RegenerationPlan
 
 
 @dataclass(frozen=True, slots=True)

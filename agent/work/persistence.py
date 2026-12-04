@@ -1,8 +1,9 @@
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import replace
 from typing import Any
 
-from pydantic_ai import AgentRunResult, ModelRequest, ModelResponse, RunCancelled, SystemPromptPart, UserPromptPart
+from pydantic_ai import ModelRequest, ModelResponse, SystemPromptPart, UserPromptPart
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.exception import errors
@@ -19,7 +20,11 @@ from backend.plugin.ai_buddy.schema.conversation import CreateAIBuddyConversatio
 from backend.plugin.ai_buddy.security.output_redaction import redact_model_response
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 from backend.plugin.ai_buddy.service.media_service import dump_model_message_payloads, encode_model_message_payloads
-from backend.plugin.ai_buddy.service.message_converter import build_chat_message_record, is_user_prompt_message
+from backend.plugin.ai_buddy.service.message_converter import (
+    build_chat_message_record,
+    get_message_row_model_message_payloads,
+    is_user_prompt_message,
+)
 from backend.plugin.ai_buddy.utils.conversation_title import normalize_generated_conversation_title
 
 _DEFAULT_ERROR_MESSAGE = '生成失败'
@@ -45,16 +50,6 @@ def extract_assistant_messages(run_messages: Sequence[ChatModelMessage]) -> list
             message = redact_model_response(message)
         assistant_messages.append(message)
     return assistant_messages
-
-
-def extract_assistant_run_messages(result: AgentRunResult[Any] | RunCancelled) -> list[ChatModelMessage]:
-    """
-    提取当前轮助手消息
-
-    :param result: 成功运行结果或第一方取消结果
-    :return:
-    """
-    return extract_assistant_messages(result.new_messages())
 
 
 async def _persist_run_error(
@@ -289,8 +284,6 @@ async def persist_regeneration(
     if not conversation or conversation.user_id != persistence.user_id:
         raise errors.NotFoundError(msg='对话不存在')
     assistant_message_id = persistence.assistant_message_id
-    if assistant_message_id is None:
-        raise RuntimeError('缺少重生成占位消息')
     assistant_placeholder = await ai_buddy_message_dao.get(db, assistant_message_id)
     if (
         assistant_placeholder is None
@@ -299,23 +292,14 @@ async def persist_regeneration(
     ):
         raise errors.ConflictError(msg='重生成任务已失效，请重试')
 
+    turn_context = dict(assistant_placeholder.turn_context or {})
+    turn_context.pop('regeneration', None)
     if status != AIBuddyMessageStatus.success:
-        payload: dict[str, Any] = {'status': status}
-        payload_messages = await dump_model_message_payloads(messages)
-        payload_messages = await encode_model_message_payloads(
-            payload_messages, conversation_id=persistence.conversation_id
+        await _finalize_pending_placeholder(
+            db=db,
+            message_id=assistant_message_id,
+            payload={'status': status, 'turn_context': {**turn_context, 'regeneration_failed': True}},
         )
-        assistant_records = [
-            record
-            for record in _build_chat_message_records(messages=messages, payload_messages=payload_messages)
-            if record['role'] == AIBuddyMessageRole.assistant
-        ]
-        if assistant_records:
-            payload.update(assistant_records[-1])
-            payload['status'] = status
-
-        await _finalize_pending_placeholder(db=db, message_id=assistant_message_id, payload=payload)
-        await ai_buddy_conversation_service.refresh_last_message(db=db, conversation_id=persistence.conversation_id)
         return
     if not any(isinstance(message, ModelResponse) for message in messages):
         await _delete_pending_placeholder(db=db, message_id=assistant_message_id)
@@ -331,37 +315,28 @@ async def persist_regeneration(
         payload_messages=payload_messages,
     )
 
+    plan = persistence.plan
     await _delete_pending_placeholder(db=db, message_id=assistant_message_id)
-    if persistence.replace_start_index is not None:
-        replace_end_index = (
-            persistence.replace_end_index
-            if persistence.replace_end_index is not None
-            else persistence.replace_start_index
-        )
+    if plan.replacement_text is not None:
+        user_message = await ai_buddy_message_dao.get(db, plan.user_message_id)
+        if user_message is None or user_message.conversation_id != persistence.conversation_id:
+            raise errors.ConflictError(msg='待编辑消息已变更，请刷新后重试')
+        edited_payload = deepcopy(get_message_row_model_message_payloads(user_message))
+        if (
+            len(edited_payload) != 1
+            or not (parts := edited_payload[0].get('parts'))
+            or parts[0].get('part_kind') != 'user-prompt'
+            or not isinstance(parts[0].get('content'), str)
+        ):
+            raise errors.ConflictError(msg='待编辑消息已变更，请刷新后重试')
+        parts[0]['content'] = plan.replacement_text
+        await ai_buddy_message_dao.update(db, user_message.id, {'model_messages': edited_payload})
+
+    if plan.replace_start_index is not None and plan.replace_end_index is not None:
         await ai_buddy_message_dao.delete_message_index_range(
-            db,
-            persistence.conversation_id,
-            persistence.replace_start_index,
-            replace_end_index,
+            db, persistence.conversation_id, plan.replace_start_index, plan.replace_end_index
         )
-        old_message_count = replace_end_index - persistence.replace_start_index + 1
-        message_index_offset = len(chat_message_records) - old_message_count
-        if message_index_offset:
-            await ai_buddy_message_dao.update_message_indexes_offset(
-                db,
-                persistence.conversation_id,
-                replace_end_index + 1,
-                message_index_offset,
-            )
-        message_index = persistence.replace_start_index
-    elif persistence.insert_before_index is not None:
-        await ai_buddy_message_dao.update_message_indexes_offset(
-            db,
-            persistence.conversation_id,
-            persistence.insert_before_index,
-            len(chat_message_records),
-        )
-        message_index = persistence.insert_before_index
+        message_index = plan.replace_start_index
     else:
         message_index = await ai_buddy_message_dao.get_next_message_index(db, persistence.conversation_id)
     await ai_buddy_message_dao.bulk_create(
@@ -373,6 +348,8 @@ async def persist_regeneration(
                 'model_id': persistence.forwarded_props.model_id,
                 'message_index': message_index + offset,
                 'status': status,
+                'origin': assistant_placeholder.origin,
+                'turn_context': turn_context,
                 **record,
             }
             for offset, record in enumerate(chat_message_records)
@@ -436,7 +413,6 @@ async def persist_terminal_completion(
 async def persist_terminal_regeneration(
     *,
     persistence: RegenerationPersistenceContext,
-    messages: list[ChatModelMessage],
     status: AIBuddyMessageStatus,
     reason: str = '',
     detail: dict[str, Any] | None = None,
@@ -445,7 +421,6 @@ async def persist_terminal_regeneration(
     回写重生成非成功终态
 
     :param persistence: 重生成持久化上下文
-    :param messages: Pydantic AI 捕获的助手消息
     :param status: 消息终态
     :param reason: 终止原因
     :param detail: 结构化错误详情
@@ -458,7 +433,7 @@ async def persist_terminal_regeneration(
             await persist_regeneration(
                 db=db,
                 persistence=persistence,
-                messages=messages,
+                messages=[],
                 status=status,
             )
             if status == AIBuddyMessageStatus.error:

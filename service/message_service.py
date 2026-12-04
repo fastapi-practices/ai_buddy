@@ -1,11 +1,10 @@
-from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from typing import Any
 
 import anyio
 
 from ag_ui.core import UserMessage
-from pydantic_ai import AgentRunResult, ModelRequest, ModelResponse, UserPromptPart
+from pydantic_ai import ModelRequest, ModelResponse, UserPromptPart
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
@@ -14,18 +13,12 @@ from backend.common.exception import errors
 from backend.common.log import log
 from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.work.inputs import build_run_context
-from backend.plugin.ai_buddy.agent.work.persistence import (
-    extract_assistant_messages,
-    extract_assistant_run_messages,
-    persist_regeneration,
-    persist_terminal_regeneration,
-)
 from backend.plugin.ai_buddy.agent.work.runs import abort_prepared_run, activate_run
 from backend.plugin.ai_buddy.agent.work.session_factory import open_chat_session
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.crud.crud_message_error import ai_buddy_message_error_dao
-from backend.plugin.ai_buddy.dataclasses import RegenerationPersistenceContext
+from backend.plugin.ai_buddy.dataclasses import RegenerationPersistenceContext, RegenerationPlan
 from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyMessageStatus, AIBuddyOrigin
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam, AIBuddyChatRegenerateParam
 from backend.plugin.ai_buddy.schema.conversation import UpdateAIBuddyConversationParam
@@ -34,7 +27,6 @@ from backend.plugin.ai_buddy.service.message_converter import (
     expand_message_rows,
     filter_history_model_messages,
     get_message_row_index,
-    get_message_row_model_message_payloads,
     get_regenerate_target,
     get_row_model_messages,
     is_user_message_row,
@@ -165,45 +157,18 @@ class AIBuddyMessageService:
                     if not content.strip():
                         raise errors.RequestError(msg='消息内容不能为空')
 
-                    model_messages_payload = deepcopy(
-                        get_message_row_model_message_payloads(state.message_rows[target_index])
-                    )
-                    model_payload = deepcopy(model_messages_payload[0])
-                    model_payload['parts'][0]['content'] = content
-                    model_messages_payload[0] = model_payload
-                    await ai_buddy_message_dao.update(
-                        db, state.message_rows[target_index].id, {'model_messages': model_messages_payload}
-                    )
                     state.model_messages[target_end_index - 1] = replace(
                         target_message,
                         parts=[replace(target_message.parts[0], content=content), *target_message.parts[1:]],
                     )
 
-                reply_start_index = target_index + 1
-                replace_start_index = replace_end_index = insert_before_index = None
-                if reply_start_index < len(state.message_rows):
-                    next_user_index = next(
-                        (
-                            index
-                            for index in range(reply_start_index, len(state.message_rows))
-                            if is_user_message_row(
-                                model_messages=state.model_messages,
-                                row_index=index,
-                                row_model_message_ranges=state.row_model_message_ranges,
-                            )
-                        ),
-                        len(state.message_rows),
-                    )
-                    replace_start_index, replace_end_index, insert_before_index = (
-                        (None, None, state.message_rows[reply_start_index].message_index)
-                        if next_user_index == reply_start_index
-                        else (
-                            state.message_rows[reply_start_index].message_index,
-                            state.message_rows[next_user_index - 1].message_index,
-                            None,
-                        )
-                    )
-
+                reply_rows = state.message_rows[target_index + 1 :]
+                plan = RegenerationPlan(
+                    user_message_id=state.message_rows[target_index].id,
+                    replacement_text=content,
+                    replace_start_index=reply_rows[0].message_index if reply_rows else None,
+                    replace_end_index=reply_rows[-1].message_index if reply_rows else None,
+                )
                 message_index = await ai_buddy_message_dao.get_next_message_index(db, conversation_id)
                 assistant_placeholder = await ai_buddy_message_dao.create(
                     db,
@@ -215,10 +180,10 @@ class AIBuddyMessageService:
                         'role': 'assistant',
                         'status': AIBuddyMessageStatus.pending,
                         'origin': AIBuddyOrigin.web,
-                        'turn_context': build_turn_context(
-                            forwarded_props=forwarded_props,
-                            origin=AIBuddyOrigin.web,
-                        ),
+                        'turn_context': {
+                            **build_turn_context(forwarded_props=forwarded_props, origin=AIBuddyOrigin.web),
+                            'regeneration': asdict(plan),
+                        },
                         'model_messages': [],
                     },
                 )
@@ -246,59 +211,9 @@ class AIBuddyMessageService:
                     user_id=user_id,
                     forwarded_props=forwarded_props,
                     assistant_message_id=assistant_placeholder.id,
-                    insert_before_index=insert_before_index,
-                    replace_start_index=replace_start_index,
-                    replace_end_index=replace_end_index,
+                    plan=plan,
                 )
                 message_history = filter_history_model_messages(state.model_messages[:target_end_index])
-
-                async def on_complete(result: AgentRunResult[Any]) -> None:
-                    """
-                    生成完成后持久化重发回复
-
-                    :param result: Agent 运行结果
-                    :return:
-                    """
-                    async with async_db_session.begin() as callback_db:
-                        await persist_regeneration(
-                            db=callback_db,
-                            persistence=persistence,
-                            messages=extract_assistant_run_messages(result),
-                        )
-
-                async def on_run_error(
-                    message: str,
-                    messages: list[ModelRequest | ModelResponse],
-                    detail: dict[str, Any] | None = None,
-                ) -> None:
-                    """
-                    持久化失败回复和错误详情
-
-                    :param message: 错误原因
-                    :param messages: 已生成的模型消息
-                    :param detail: 错误详情
-                    :return:
-                    """
-                    await persist_terminal_regeneration(
-                        persistence=persistence,
-                        messages=extract_assistant_messages(messages),
-                        status=AIBuddyMessageStatus.error,
-                        reason=message,
-                        detail=detail,
-                    )
-
-                async def on_interrupted(messages: list[ModelRequest | ModelResponse]) -> None:
-                    """
-                    持久化中断前已生成的回复
-
-                    :param messages: 已生成的模型消息
-                    :return:
-                    """
-                    await persist_terminal_regeneration(
-                        persistence=persistence,
-                        messages=extract_assistant_messages(messages),
-                        status=AIBuddyMessageStatus.interrupted,
-                    )
 
                 response = await session.stream(
                     user_id=user_id,
@@ -307,9 +222,6 @@ class AIBuddyMessageService:
                     accept=accept,
                     message_history=message_history,
                     persistence=persistence,
-                    on_complete=on_complete,
-                    on_run_error=on_run_error,
-                    on_interrupted=on_interrupted,
                 )
             activate_run(conversation_id)
         except BaseException:

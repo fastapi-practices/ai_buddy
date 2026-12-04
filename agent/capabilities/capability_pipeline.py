@@ -17,7 +17,6 @@ from pydantic_ai.native_tools import AbstractNativeTool
 from pydantic_ai_harness import DetectLoops
 from pydantic_ai_harness.guardrails import ToolGuardrail
 from pydantic_ai_harness.repair_tool_arguments import RepairToolArguments
-from pydantic_ai_harness.step_persistence import StepPersistence
 from pydantic_ai_harness.tool_output_limits import ToolOutputLimits
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,8 +28,12 @@ from backend.plugin.ai_buddy.agent.capabilities.capability_registry import (
 )
 from backend.plugin.ai_buddy.agent.capabilities.extensions import build_extension_capabilities
 from backend.plugin.ai_buddy.agent.delegation import BuddyDelegationReports
-from backend.plugin.ai_buddy.agent.durability.config import DURABILITY_AGENT_NAME, step_persistence_enabled
-from backend.plugin.ai_buddy.agent.step_store import ai_buddy_step_store
+from backend.plugin.ai_buddy.agent.durability.config import (
+    DURABILITY_AGENT_NAME,
+    durability_enabled,
+    step_persistence_enabled,
+)
+from backend.plugin.ai_buddy.agent.step_store import BuddyStepPersistence, ai_buddy_step_store
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
@@ -120,7 +123,13 @@ async def assemble_capabilities(
             DetectLoops(),
         ))
         if step_persistence_enabled(forwarded_props):
-            capabilities.append(StepPersistence(store=ai_buddy_step_store, agent_name=DURABILITY_AGENT_NAME))
+            capabilities.append(
+                BuddyStepPersistence(
+                    store=ai_buddy_step_store,
+                    agent_name=DURABILITY_AGENT_NAME,
+                    capture_frontier=durability_enabled(forwarded_props),
+                )
+            )
         if settings.AI_BUDDY_AGENT_INCLUDE_TOOL_RETURN_SCHEMAS:
             capabilities.append(IncludeToolReturnSchemas())
     if settings.AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED:

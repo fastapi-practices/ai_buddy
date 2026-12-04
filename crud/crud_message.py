@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Select, and_, cast, false, func, literal_column, or_, select, update
+from sqlalchemy import Select, and_, cast, false, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import TEXT
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
@@ -213,6 +213,25 @@ class CRUDAIBuddyMessage(CRUDPlus[AIBuddyMessage]):
             deleted=0,
         )
 
+    async def get_latest_visible(self, db: AsyncSession, conversation_id: str) -> AIBuddyMessage | None:
+        """读取用于对话预览的末条消息，跳过空占位和分支标记"""
+        return await db.scalar(
+            select(self.model)
+            .where(
+                self.model.conversation_id == conversation_id,
+                self.model.deleted == 0,
+                or_(
+                    self.model.role != 'system',
+                    self.model.turn_context.contains({'branch_pending': True}).is_not(True),
+                ),
+                self.model.turn_context['regeneration'].as_string().is_(None),
+                self.model.turn_context.contains({'regeneration_failed': True}).is_not(True),
+                or_(self.model.status != AIBuddyMessageStatus.pending, self.model.model_messages != []),
+            )
+            .order_by(self.model.message_index.desc(), self.model.id.desc())
+            .limit(1)
+        )
+
     async def get_latest_user(self, db: AsyncSession, conversation_id: str) -> AIBuddyMessage | None:
         """
         获取对话最近一条用户消息
@@ -369,35 +388,6 @@ class CRUDAIBuddyMessage(CRUDPlus[AIBuddyMessage]):
             for obj in objs
         ]
         await self.bulk_create_models(db, payloads)
-
-    async def update_message_indexes_offset(
-        self,
-        db: AsyncSession,
-        conversation_id: str,
-        start_message_index: int,
-        offset: int,
-    ) -> int:
-        """
-        平移指定索引及之后的消息索引
-
-        :param db: 数据库会话
-        :param conversation_id: 对话 ID
-        :param start_message_index: 起始消息索引
-        :param offset: 平移偏移量
-        :return:
-        """
-        if offset == 0:
-            return 0
-        result = await db.execute(
-            update(self.model)
-            .where(
-                self.model.conversation_id == conversation_id,
-                self.model.message_index >= start_message_index,
-                self.model.deleted == 0,
-            )
-            .values(message_index=self.model.message_index + offset)
-        )
-        return result.rowcount or 0
 
     async def update(self, db: AsyncSession, pk: int, obj: dict[str, Any]) -> int:
         """

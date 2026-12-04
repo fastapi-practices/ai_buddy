@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from pydantic_ai import Agent, AgentRunResult
+from pydantic_ai import Agent
 
 from backend.common.log import log
 from backend.core.conf import settings
-from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.capabilities.capability_pipeline import assemble_capabilities
 from backend.plugin.ai_buddy.agent.capabilities.single_turn import assemble_single_turn_capabilities
 from backend.plugin.ai_buddy.agent.model_fallback import build_fallback_models
@@ -15,12 +14,6 @@ from backend.plugin.ai_buddy.agent.work.generation.image_direct import (
     build_direct_image_generation_settings,
 )
 from backend.plugin.ai_buddy.agent.work.model_settings import build_model_settings
-from backend.plugin.ai_buddy.agent.work.persistence import (
-    extract_assistant_messages,
-    extract_assistant_run_messages,
-    persist_completion,
-    persist_terminal_completion,
-)
 from backend.plugin.ai_buddy.agent.work.stream import build_streaming_response
 from backend.plugin.ai_buddy.dataclasses import (
     ChatAgentDeps,
@@ -28,15 +21,13 @@ from backend.plugin.ai_buddy.dataclasses import (
     CompletionPersistenceContext,
     RegenerationPersistenceContext,
 )
-from backend.plugin.ai_buddy.enums import AIBuddyMessageStatus, AIBuddyModelCapability, AIBuddyOrigin
+from backend.plugin.ai_buddy.enums import AIBuddyModelCapability, AIBuddyOrigin
 from backend.plugin.ai_buddy.schema.image import AIBuddyImageForwardedPropsParam
 from backend.plugin.ai_buddy.utils.dynamic_config import load_ai_buddy_config
 from backend.plugin.ai_buddy.utils.http_client import build_retry_http_client
 from backend.plugin.ai_buddy.utils.run_timeout import resolve_run_timeout
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     import httpx2
 
     from pydantic_ai.images import ImageGenerationModel
@@ -242,10 +233,7 @@ class AgentSession:
         run_context: ChatRunContext,
         accept: str | None,
         message_history: list[ChatModelMessage],
-        persistence: CompletionPersistenceContext | RegenerationPersistenceContext | None = None,
-        on_complete: Callable[[AgentRunResult[Any]], Awaitable[None]] | None = None,
-        on_run_error: Callable[[str, list[ChatModelMessage], dict[str, Any] | None], Awaitable[None]] | None = None,
-        on_interrupted: Callable[[list[ChatModelMessage]], Awaitable[None]] | None = None,
+        persistence: CompletionPersistenceContext | RegenerationPersistenceContext,
     ) -> StreamingResponse:
         """
         构建 AG-UI 流式响应；on_finish 自动关闭会话
@@ -256,66 +244,8 @@ class AgentSession:
         :param accept: Accept 请求头
         :param message_history: 消息历史
         :param persistence: 普通聊天持久化上下文
-        :param on_complete: 自定义完成回调，未提供时默认调用 persist_completion
-        :param on_run_error: 自定义异常回调，未提供时默认持久化错误终态
-        :param on_interrupted: 自定义中断回调，未提供时默认持久化中断终态
         :return:
         """
-        if on_complete is None or on_run_error is None or on_interrupted is None:
-            if not isinstance(persistence, CompletionPersistenceContext):
-                raise RuntimeError('缺少聊天生命周期回调')
-
-            async def default_on_complete(result: AgentRunResult[Any]) -> None:
-                """
-                保存本轮生成完成后的助手消息
-
-                :param result: 执行结果
-                :return:
-                """
-                async with async_db_session.begin() as db:
-                    await persist_completion(
-                        db=db,
-                        persistence=persistence,
-                        messages=extract_assistant_run_messages(result),
-                    )
-
-            async def default_on_run_error(
-                message: str,
-                messages: list[ChatModelMessage],
-                detail: dict[str, Any] | None = None,
-            ) -> None:
-                """
-                将本轮助手消息保存为错误终态
-
-                :param message: 消息内容
-                :param messages: 消息列表
-                :param detail: 详细信息
-                :return:
-                """
-                await persist_terminal_completion(
-                    persistence=persistence,
-                    messages=extract_assistant_messages(messages),
-                    status=AIBuddyMessageStatus.error,
-                    reason=message,
-                    detail=detail,
-                )
-
-            async def default_on_interrupted(messages: list[ChatModelMessage]) -> None:
-                """
-                将本轮助手消息保存为中断终态
-
-                :param messages: 消息列表
-                :return:
-                """
-                await persist_terminal_completion(
-                    persistence=persistence,
-                    messages=extract_assistant_messages(messages),
-                    status=AIBuddyMessageStatus.interrupted,
-                )
-
-            on_complete = on_complete or default_on_complete
-            on_run_error = on_run_error or default_on_run_error
-            on_interrupted = on_interrupted or default_on_interrupted
 
         async def on_finish() -> None:
             """关闭供应商会话并记录清理失败"""
@@ -330,9 +260,7 @@ class AgentSession:
             run_input=run_context.run_input,
             accept=accept,
             message_history=message_history,
-            on_complete=on_complete,
-            on_run_error=on_run_error,
-            on_interrupted=on_interrupted,
+            persistence=persistence,
             on_finish=on_finish,
             conversation_id=run_context.conversation_id,
             run_timeout=resolve_run_timeout(getattr(run_context.forwarded_props, 'run_timeout', None)),

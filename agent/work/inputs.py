@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from ag_ui.core import Message, RunAgentInput, Tool, ToolMessage, UserMessage
+from pydantic import TypeAdapter
 from pydantic_ai import (
     AgentRunResult,
     DeferredToolRequests,
@@ -21,6 +22,9 @@ from backend.database.db import uuid4_str
 from backend.plugin.ai_buddy.agent.work.types import ChatAgent
 from backend.plugin.ai_buddy.dataclasses import ChatRunContext
 from backend.plugin.ai_buddy.schema.chat import AIBuddyForwardedPropsParam, parse_forwarded_props
+
+_DEFERRED_REQUESTS_KEY = 'buddy_deferred_tool_requests'
+_DEFERRED_REQUESTS_ADAPTER = TypeAdapter(DeferredToolRequests)
 
 
 def build_run_context(
@@ -107,23 +111,41 @@ def sanitize_input_messages(
     return adapter.sanitize_messages(messages)
 
 
-def mark_frontend_tool_requests(*, result: AgentRunResult[Any], tools: Sequence[Tool]) -> None:
+def record_deferred_tool_requests(*, result: AgentRunResult[Any], tools: Sequence[Tool]) -> None:
     """
-    在服务端消息中记录本轮等待客户端执行的工具调用
+    在服务端消息中保存 SDK 待处理调用的类型和前端可执行的调用
 
     :param result: 原生代理运行结果
     :param tools: 本轮 AG-UI 前端工具定义
     :return:
     """
-    if not isinstance(result.output, DeferredToolRequests):
+    requests = result.output
+    if not isinstance(requests, DeferredToolRequests):
         return
+    responses = [message for message in result.new_messages() if isinstance(message, ModelResponse)]
+    if not responses:
+        return
+
+    # 工具实参继续由原始模型消息持有，这里只保存恢复校验需要的状态
+    last_response = responses[-1]
+    last_response.metadata = {
+        **(last_response.metadata or {}),
+        _DEFERRED_REQUESTS_KEY: _DEFERRED_REQUESTS_ADAPTER.dump_python(
+            requests,
+            mode='json',
+            exclude={
+                'metadata': True,
+                'validated_args': True,
+                'calls': {'__all__': {'args'}},
+                'approvals': {'__all__': {'args'}},
+            },
+        ),
+    }
     tool_names = {tool.name for tool in tools}
-    pending_calls = {call.tool_call_id: call.tool_name for call in result.output.calls if call.tool_name in tool_names}
+    pending_calls = {call.tool_call_id: call.tool_name for call in requests.calls if call.tool_name in tool_names}
     if not pending_calls:
         return
-    for message in result.new_messages():
-        if not isinstance(message, ModelResponse):
-            continue
+    for message in responses:
         message_calls = {
             part.tool_call_id: part.tool_name
             for part in message.parts
@@ -201,3 +223,21 @@ def build_frontend_tool_results(
                 else ToolFailed(tool_errors.get(part.tool_call_id) or str(part.content))
             )
     return results
+
+
+def validate_deferred_tool_results(
+    *, message_history: Sequence[ModelMessage], results: DeferredToolResults
+) -> DeferredToolResults:
+    """用持久化的原生请求校验审批和外部执行结果各自对应的调用"""
+    response = next((message for message in reversed(message_history) if isinstance(message, ModelResponse)), None)
+    recorded = (response.metadata or {}).get(_DEFERRED_REQUESTS_KEY) if response is not None else None
+    if recorded is None:
+        # 旧记录由 AG-UI 服务端历史和前端工具标记校验
+        return results
+    try:
+        requests = _DEFERRED_REQUESTS_ADAPTER.validate_python(recorded)
+        return requests.build_results(
+            approvals=results.approvals, calls=results.calls, metadata=results.metadata, answered_by=results.answered_by
+        )
+    except ValueError as exc:
+        raise errors.RequestError(msg='工具结果与本轮待处理调用不一致，请刷新对话后重试') from exc

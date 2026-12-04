@@ -1,20 +1,20 @@
 import asyncio
 import json
 
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from functools import partial
 from typing import Any
 
 import anyio
 
-from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, StateSnapshotEvent
+from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, StateSnapshotEvent, Tool
 from pydantic_ai import (
     AgentRunResult,
     BinaryImage,
     FilePart,
     RunCancelled,
     ToolApproved,
-    capture_run_messages,
+    capture_run_conversation,
 )
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
@@ -25,7 +25,15 @@ from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.work.ag_ui import BuddyAGUIAdapter
 from backend.plugin.ai_buddy.agent.work.inputs import (
     build_frontend_tool_results,
-    mark_frontend_tool_requests,
+    record_deferred_tool_requests,
+    validate_deferred_tool_results,
+)
+from backend.plugin.ai_buddy.agent.work.persistence import (
+    extract_assistant_messages,
+    persist_completion,
+    persist_regeneration,
+    persist_terminal_completion,
+    persist_terminal_regeneration,
 )
 from backend.plugin.ai_buddy.agent.work.run_store import shared_chat_run_store
 from backend.plugin.ai_buddy.agent.work.runs import (
@@ -38,7 +46,12 @@ from backend.plugin.ai_buddy.agent.work.runs import (
 )
 from backend.plugin.ai_buddy.agent.work.types import ChatAgent, ChatModelMessage
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
-from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps
+from backend.plugin.ai_buddy.dataclasses import (
+    ChatAgentDeps,
+    CompletionPersistenceContext,
+    RegenerationPersistenceContext,
+)
+from backend.plugin.ai_buddy.enums import AIBuddyMessageStatus
 from backend.plugin.ai_buddy.service.approval_audit_service import ai_buddy_approval_audit_service
 from backend.plugin.ai_buddy.utils.ag_ui import encode_ag_ui_event
 from backend.plugin.ai_buddy.utils.run_error import build_run_error_payload
@@ -66,6 +79,7 @@ class StreamLifecycle:
         self.on_run_error = on_run_error
         self.on_interrupted = on_interrupted
         self.run_finished = False
+        self.succeeded = False
         self.error_message: str | None = None
         self.error_detail: dict[str, Any] | None = None
 
@@ -87,6 +101,7 @@ class StreamLifecycle:
             raise
         else:
             self.run_finished = True
+            self.succeeded = True
 
     def record_error(self, error: BaseException | str, *, extra: dict[str, Any] | None = None) -> None:
         """
@@ -141,79 +156,99 @@ class StreamLifecycle:
             self.run_finished = True
 
 
-async def _observe_native_events(
+def build_persisted_lifecycle(
+    *,
+    persistence: CompletionPersistenceContext | RegenerationPersistenceContext,
+    tools: Sequence[Tool] = (),
+    checkpoint_messages: Sequence[ChatModelMessage] = (),
+) -> StreamLifecycle:
+    """为普通聊天、重生成与容灾恢复绑定同一套消息终态处理"""
+
+    async def complete(result: AgentRunResult[Any]) -> None:
+        record_deferred_tool_requests(result=result, tools=tools)
+        messages = extract_assistant_messages([*checkpoint_messages, *result.new_messages()])
+        async with async_db_session.begin() as db:
+            if isinstance(persistence, RegenerationPersistenceContext):
+                await persist_regeneration(db=db, persistence=persistence, messages=messages)
+            else:
+                await persist_completion(db=db, persistence=persistence, messages=messages)
+
+    async def persist_terminal(
+        messages: list[ChatModelMessage],
+        status: AIBuddyMessageStatus,
+        reason: str = '',
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        if isinstance(persistence, RegenerationPersistenceContext):
+            await persist_terminal_regeneration(persistence=persistence, status=status, reason=reason, detail=detail)
+        else:
+            await persist_terminal_completion(
+                persistence=persistence,
+                messages=extract_assistant_messages([*checkpoint_messages, *messages]),
+                status=status,
+                reason=reason,
+                detail=detail,
+            )
+
+    async def on_error(message: str, messages: list[ChatModelMessage], detail: dict[str, Any] | None) -> None:
+        await persist_terminal(messages, AIBuddyMessageStatus.error, message, detail)
+
+    async def on_interrupted(messages: list[ChatModelMessage]) -> None:
+        await persist_terminal(messages, AIBuddyMessageStatus.interrupted)
+
+    return StreamLifecycle(on_complete=complete, on_run_error=on_error, on_interrupted=on_interrupted)
+
+
+async def observe_native_events(
     *,
     event_stream: AsyncIterator[BaseEvent],
-    message_history: Sequence[ChatModelMessage],
     run_id: str,
     lifecycle: StreamLifecycle,
-    on_finish: Callable[[], Awaitable[None]] | None,
-) -> AsyncIterator[BaseEvent]:
+    on_finish: Callable[[], Awaitable[None]] | None = None,
+) -> AsyncGenerator[BaseEvent, None]:
     """
     观察 Pydantic AI 原生事件并执行持久化生命周期回调
 
     :param event_stream: 官方协议事件流
-    :param message_history: 传入模型的历史消息
-    :param run_id: 当前 AG-UI 运行 ID
+    :param run_id: Pydantic AI 本轮运行 ID
     :param lifecycle: 流式回调生命周期
     :param on_finish: 流结束回调
     :return:
     """
-    current_run_messages: list[ChatModelMessage] = []
-    try:
+    with capture_run_conversation() as captured:
         try:
-            with capture_run_messages() as captured_messages:
-                try:
-                    async for event in event_stream:
-                        if isinstance(event, RunErrorEvent):
-                            lifecycle.record_error(
-                                event.message or '',
-                                extra={
-                                    **(event.raw_event if isinstance(event.raw_event, dict) else {}),
-                                    'code': event.code,
-                                    'source': 'run_error_event',
-                                },
-                            )
-                        yield event
-                finally:
-                    aclose = getattr(event_stream, 'aclose', None)
-                    if aclose is not None:
-                        try:
-                            await aclose()
-                        except BaseException as exc:
-                            # 清理失败不能覆盖模型异常，也不能阻止本轮消息落库
-                            log.warning('关闭 Pydantic AI 事件流失败: {}', exc)
-                    history_message_ids = {id(message) for message in message_history}
-                    has_history_prefix = len(captured_messages) >= len(message_history) and all(
-                        captured is historical or captured == historical
-                        for captured, historical in zip(captured_messages, message_history, strict=False)
+            async for event in event_stream:
+                if isinstance(event, RunErrorEvent):
+                    lifecycle.record_error(
+                        event.message or '',
+                        extra={
+                            **(event.raw_event if isinstance(event.raw_event, dict) else {}),
+                            'code': event.code,
+                            'source': 'run_error_event',
+                        },
                     )
-                    untagged_ids = (
-                        {id(message) for message in captured_messages[len(message_history) :] if message.run_id is None}
-                        if has_history_prefix
-                        else set()
-                    )
-                    current_run_messages.extend(
-                        message
-                        for message in captured_messages[len(message_history) if has_history_prefix else 0 :]
-                        if id(message) not in history_message_ids
-                        and (message.run_id == run_id or id(message) in untagged_ids)
-                    )
-        except ValueError as exc:
-            if 'created in a different Context' not in str(exc):
-                raise
-            log.warning('Pydantic AI 消息捕获上下文已在其他任务关闭: {}', exc)
+                yield event
         except Exception as exc:
             lifecycle.record_error(exc)
             raise
-    finally:
-        # 屏蔽取消：任务取消时仍完成落库/回调，避免状态与资源不一致
-        with anyio.CancelScope(shield=True):
-            try:
-                await lifecycle.finalize(current_run_messages)
-            finally:
-                if on_finish:
-                    await on_finish()
+        finally:
+            with anyio.CancelScope(shield=True):
+                aclose = getattr(event_stream, 'aclose', None)
+                if aclose is not None:
+                    try:
+                        await aclose()
+                    except BaseException as exc:
+                        log.warning('关闭 Pydantic AI 事件流失败: {}', exc)
+                try:
+                    conversation = captured.conversation if not lifecycle.run_finished else None
+                    await lifecycle.finalize(
+                        [message for message in conversation.messages if message.run_id == run_id]
+                        if conversation is not None
+                        else []
+                    )
+                finally:
+                    if on_finish:
+                        await on_finish()
 
 
 async def _produce_run_events(
@@ -222,7 +257,6 @@ async def _produce_run_events(
     run: ActiveChatRun,
     encode_event: Callable[[BaseEvent], str],
     event_stream: AsyncIterator[BaseEvent],
-    message_history: list[ChatModelMessage],
     lifecycle: StreamLifecycle,
     on_finish: Callable[[], Awaitable[None]] | None,
     deps: ChatAgentDeps,
@@ -234,7 +268,6 @@ async def _produce_run_events(
     :param run: 进行中的生成任务
     :param encode_event: 协议事件编码器
     :param event_stream: 官方协议事件流
-    :param message_history: 传入模型的历史消息
     :param lifecycle: 流式回调生命周期
     :param on_finish: 流结束回调
     :param deps: 当前运行共享状态
@@ -244,9 +277,8 @@ async def _produce_run_events(
         monitor_shared_run(conversation_id=conversation_id, run=run),
         name=f'ai-chat-run-monitor-{conversation_id}',
     )
-    observed_events = _observe_native_events(
+    observed_events = observe_native_events(
         event_stream=event_stream,
-        message_history=message_history,
         run_id=run.run_id,
         lifecycle=lifecycle,
         on_finish=on_finish,
@@ -343,9 +375,7 @@ async def build_streaming_response(
     run_input: RunAgentInput,
     accept: str | None,
     message_history: list[ChatModelMessage],
-    on_complete: Callable[[AgentRunResult[Any]], Awaitable[None]],
-    on_run_error: Callable[[str, list[ChatModelMessage], dict[str, Any] | None], Awaitable[None]],
-    on_interrupted: Callable[[list[ChatModelMessage]], Awaitable[None]],
+    persistence: CompletionPersistenceContext | RegenerationPersistenceContext,
     on_finish: Callable[[], Awaitable[None]] | None = None,
     conversation_id: str | None = None,
     run_timeout: float | None = None,
@@ -358,9 +388,7 @@ async def build_streaming_response(
     :param run_input: 运行参数
     :param accept: Accept 请求头
     :param message_history: 消息历史
-    :param on_complete: 完成回调
-    :param on_run_error: 运行失败回调
-    :param on_interrupted: 运行中断回调
+    :param persistence: 生成结果的持久化上下文
     :param on_finish: 流结束回调
     :param conversation_id: 对话 ID，用于后台任务登记
     :param run_timeout: 本轮执行时限，单位秒
@@ -372,17 +400,20 @@ async def build_streaming_response(
     claimed = False
     try:
         frontend_tool_results = build_frontend_tool_results(run_input=run_input, message_history=message_history)
-        # 数据库已包含当前轮消息时，避免再次叠加客户端历史
-        stream_run_input = (
-            run_input.model_copy(update={'messages': []}) if message_history and run_input.messages else run_input
+        # 用户输入已经入库，前端工具结果通过 deferred_tool_results 继续运行
+        stream_run_input = run_input.model_copy(update={'messages': []})
+        deps = ChatAgentDeps(
+            user_id=user_id,
+            conversation_id=resolved_conversation_id,
+            assistant_message_id=persistence.assistant_message_id,
         )
-        deps = ChatAgentDeps(user_id=user_id, conversation_id=resolved_conversation_id)
         adapter = BuddyAGUIAdapter(
             agent=agent,
             run_input=stream_run_input,
             accept=accept,
             allow_uploaded_files=True,
             preserve_file_data=True,
+            manage_message_history='server',
             deps=deps,
             event_publisher=active_run.publish,
         )
@@ -391,22 +422,12 @@ async def build_streaming_response(
             if deferred_tool_results is not None:
                 frontend_tool_results.update(deferred_tool_results)
             deferred_tool_results = frontend_tool_results
+        if deferred_tool_results is not None:
+            deferred_tool_results = validate_deferred_tool_results(
+                message_history=message_history, results=deferred_tool_results
+            )
 
-        async def complete(result: AgentRunResult[Any]) -> None:
-            """
-            标记前端工具请求后执行生成完成回调
-
-            :param result: 执行结果
-            :return:
-            """
-            mark_frontend_tool_requests(result=result, tools=stream_run_input.tools)
-            await on_complete(result)
-
-        lifecycle = StreamLifecycle(
-            on_complete=complete,
-            on_run_error=on_run_error,
-            on_interrupted=on_interrupted,
-        )
+        lifecycle = build_persisted_lifecycle(persistence=persistence, tools=stream_run_input.tools)
         event_stream_handler = adapter.build_event_stream()
         response_headers = dict(event_stream_handler.response_headers or {})
         claimed = await shared_chat_run_store.claim(
@@ -460,7 +481,6 @@ async def build_streaming_response(
             run=active_run,
             encode_event=event_stream_handler.encode_event,
             event_stream=event_stream,
-            message_history=message_history,
             lifecycle=lifecycle,
             on_finish=partial(
                 _persist_run_state,

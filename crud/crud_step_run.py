@@ -60,6 +60,23 @@ class CRUDAIBuddyStepRun(CRUDPlus[AIBuddyStepRun]):
         stmt = select(self.model.run_id).where(self.model.conversation_id == conversation_id)
         return (await db.execute(stmt)).scalars().all()
 
+    async def get_all_by_assistant_message(
+        self, db: AsyncSession, *, conversation_id: str, assistant_message_id: int, agent_name: str
+    ) -> Sequence[AIBuddyStepRun]:
+        """按步骤运行元数据查询助手占位对应的顶层运行，按最近一次恢复尝试优先"""
+        return (
+            await db.scalars(
+                select(self.model)
+                .where(
+                    self.model.conversation_id == conversation_id,
+                    self.model.agent_name == agent_name,
+                    self.model.parent_run_id.is_(None),
+                    self.model.run_metadata['assistant_message_id'].as_string() == str(assistant_message_id),
+                )
+                .order_by(self.model.started_time.desc(), self.model.id.desc())
+            )
+        ).all()
+
     @staticmethod
     async def delete_by_conversation_id(db: AsyncSession, conversation_id: str) -> int:
         """

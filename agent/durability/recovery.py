@@ -4,12 +4,15 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
+from pydantic import TypeAdapter, ValidationError
+from pydantic_ai.messages import ModelMessage
 from pydantic_ai_harness.step_persistence.recovery import inspect_recovery
 
 from backend.app.admin.crud.crud_user import user_dao
 from backend.common.log import log
 from backend.database.db import async_db_session, uuid4_str
 from backend.plugin.ai_buddy.agent.durability.config import (
+    DURABILITY_AGENT_NAME,
     durability_enabled,
     durability_recovery_enabled,
     durability_recovery_interval_seconds,
@@ -21,15 +24,19 @@ from backend.plugin.ai_buddy.agent.work.runs import has_active_run
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.crud.crud_step_run import ai_buddy_step_run_dao
+from backend.plugin.ai_buddy.dataclasses import RegenerationPlan
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
     AIBuddyChatGenerationType,
     AIBuddyExecutionBackend,
     AIBuddyMessageRole,
+    AIBuddyMessageStatus,
     AIBuddyPermissionMode,
     AIBuddyWebSearchType,
 )
 from backend.utils.timezone import timezone
+
+_REGENERATION_PLAN_ADAPTER = TypeAdapter(RegenerationPlan)
 
 _RECOVERY_LIMIT = 50
 """单轮巡检最多恢复的对话数量"""
@@ -49,7 +56,9 @@ class RecoveryContext:
     title: str
     origin: str
     forwarded_props: dict[str, Any]
-    message_history: list[Any]
+    message_history: list[ModelMessage]
+    checkpoint_messages: list[ModelMessage]
+    regeneration: RegenerationPlan | None = None
 
 
 def _build_forwarded_props(*, conversation: Any, turn_context: dict[str, Any] | None) -> dict[str, Any]:
@@ -89,17 +98,30 @@ async def load_recovery_context(*, conversation_id: str, assistant_message_id: i
     :return:
     """
     async with async_db_session() as db:
-        runs = await ai_buddy_step_run_dao.get_list(db, parent_run_id=None, conversation_id=conversation_id)
         conversation = await ai_buddy_conversation_dao.get_by_conversation_id(db, conversation_id)
         message = await ai_buddy_message_dao.get(db, assistant_message_id)
-        user = await user_dao.get(db, conversation.user_id) if conversation is not None else None
-    if not runs or conversation is None or message is None or user is None:
-        return None
-    generation_type = (message.turn_context or {}).get('generation_type')
-    if generation_type != AIBuddyChatGenerationType.text:
+        if (
+            conversation is None
+            or message is None
+            or message.conversation_id != conversation_id
+            or message.role != AIBuddyMessageRole.assistant
+            or message.status != AIBuddyMessageStatus.pending
+        ):
+            return None
+        turn_context = message.turn_context or {}
+        if turn_context.get('generation_type') != AIBuddyChatGenerationType.text:
+            return None
+        runs = await ai_buddy_step_run_dao.get_all_by_assistant_message(
+            db,
+            conversation_id=conversation_id,
+            assistant_message_id=assistant_message_id,
+            agent_name=DURABILITY_AGENT_NAME,
+        )
+        user = await user_dao.get(db, conversation.user_id) if runs else None
+    if not runs or user is None:
         return None
 
-    inspection = await inspect_recovery(store=ai_buddy_step_store, run_id=runs[-1].run_id)
+    inspection = await inspect_recovery(store=ai_buddy_step_store, run_id=runs[0].run_id)
     if inspection.latest is None:
         return None
     unresolved_tools = tuple(record.tool_name for record in inspection.unresolved)
@@ -108,6 +130,15 @@ async def load_recovery_context(*, conversation_id: str, assistant_message_id: i
         log.warning(f'状态未知的工具：{list(unresolved_tools)}')
         return None
 
+    regeneration = None
+    if 'regeneration' in turn_context:
+        try:
+            regeneration = _REGENERATION_PLAN_ADAPTER.validate_python(turn_context['regeneration'])
+        except ValidationError:
+            log.warning(f'重生成快照缺少有效的提交参数 message_id={assistant_message_id}')
+            return None
+    attempt_ids = {agent_run_id for run in runs if (agent_run_id := (run.run_metadata or {}).get('agent_run_id'))}
+    messages = inspection.latest.messages
     return RecoveryContext(
         conversation_id=conversation_id,
         user_id=conversation.user_id,
@@ -116,7 +147,9 @@ async def load_recovery_context(*, conversation_id: str, assistant_message_id: i
         title=conversation.title or '',
         origin=str(message.origin or 'web'),
         forwarded_props=_build_forwarded_props(conversation=conversation, turn_context=message.turn_context),
-        message_history=list(inspection.latest.messages),
+        message_history=messages,
+        checkpoint_messages=[message for message in messages if message.run_id in attempt_ids],
+        regeneration=regeneration,
     )
 
 
