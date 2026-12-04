@@ -1,8 +1,13 @@
-from typing import ClassVar
+from collections.abc import Sequence
+from typing import Any, ClassVar, override
 
 import httpx2
 
 from openai import AsyncOpenAI
+from openai.resources.embeddings import AsyncEmbeddings
+from openai.types import CreateEmbeddingResponse
+from pydantic_ai import Embedder
+from pydantic_ai.embeddings.openai import OpenAIEmbeddingModel
 from pydantic_ai.images import ImageGenerationModel
 from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
@@ -18,6 +23,41 @@ from backend.plugin.ai_buddy.provider.base import (
 from backend.plugin.ai_buddy.provider.openai_image import OpenAICompatibleImageGenerationModel
 from backend.plugin.ai_buddy.provider.seedream import SeedreamImageGenerationModel, is_seedream_model
 from backend.plugin.ai_buddy.utils.model_listing import list_openai_compat_models
+
+
+class _OrderedEmbeddings(AsyncEmbeddings):
+    """保留兼容供应商向量响应中的输入顺序"""
+
+    @override
+    async def create(self, **kwargs: Any) -> CreateEmbeddingResponse:
+        """
+        在 SDK 提取向量前按响应索引排序
+
+        :param kwargs: Embeddings API 参数
+        :return:
+        """
+        response = await super().create(**kwargs)
+        response.data.sort(key=lambda item: int(getattr(item, 'index', 0) or 0))
+        return response
+
+
+async def embed_openai_documents(
+    *, model_name: str, base_url: str, api_key: str, texts: Sequence[str]
+) -> list[list[float]]:
+    """
+    调用标准 OpenAI 兼容向量接口
+
+    :param model_name: 向量模型名称
+    :param base_url: 不含接口后缀的 API 地址
+    :param api_key: API 密钥
+    :param texts: 待向量化的文本
+    :return:
+    """
+    async with AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=30, max_retries=0) as client:
+        client.embeddings = _OrderedEmbeddings(client)
+        embedder = Embedder(OpenAIEmbeddingModel(model_name, provider=OpenAIProvider(openai_client=client)))
+        result = await embedder.embed_documents(texts, settings={'extra_body': {'encoding_format': 'float'}})
+        return [[float(value) for value in vector] for vector in result.embeddings]
 
 
 class OpenAIAdapter(ProviderAdapter):

@@ -1,51 +1,96 @@
-import os
+from __future__ import annotations
+
+import json
 import threading
 
-from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+from itertools import batched
+from typing import TYPE_CHECKING, Literal
 
 from backend.common.exception import errors
 from backend.core.path_conf import STATIC_DIR
 
-ONNX_EMBEDDING_MODELS: tuple[str, ...] = (
-    'BAAI/bge-small-zh-v1.5',
-    'jinaai/jina-embeddings-v2-base-zh',
-    'intfloat/multilingual-e5-large',
-    'BAAI/bge-small-en-v1.5',
-    'sentence-transformers/all-MiniLM-L6-v2',
-)
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
 
-_ONNX_SIZE_GB: dict[str, float] = {
-    'BAAI/bge-small-zh-v1.5': 0.09,
-    'jinaai/jina-embeddings-v2-base-zh': 0.32,
-    'intfloat/multilingual-e5-large': 1.2,
-    'BAAI/bge-small-en-v1.5': 0.13,
-    'sentence-transformers/all-MiniLM-L6-v2': 0.09,
+    from onnxruntime import InferenceSession
+    from tokenizers import Tokenizer
+
+_REQUIRED_TOKENIZER_FILES = ('tokenizer.json', 'tokenizer_config.json')
+
+
+@dataclass(frozen=True)
+class _OnnxModel:
+    """向量模型的仓库、权重和池化配置"""
+
+    repo: str
+    weight: str
+    size_gb: float
+    pooling: Literal['cls', 'mean']
+    normalize: bool = True
+    external_data: tuple[str, ...] = ()
+
+
+# 沿用 FastEmbed 的权重、池化及归一化规则，兼容知识库已存向量
+_ONNX_MODELS = {
+    'BAAI/bge-small-zh-v1.5': _OnnxModel('Qdrant/bge-small-zh-v1.5', 'model_optimized.onnx', 0.09, 'cls'),
+    'jinaai/jina-embeddings-v2-base-zh': _OnnxModel(
+        'jinaai/jina-embeddings-v2-base-zh', 'onnx/model.onnx', 0.64, 'mean'
+    ),
+    'intfloat/multilingual-e5-large': _OnnxModel(
+        'Qdrant/multilingual-e5-large-onnx',
+        'model.onnx',
+        2.24,
+        'mean',
+        normalize=False,
+        external_data=('model.onnx_data',),
+    ),
+    'BAAI/bge-small-en-v1.5': _OnnxModel('Qdrant/bge-small-en-v1.5-onnx-Q', 'model_optimized.onnx', 0.13, 'cls'),
+    'sentence-transformers/all-MiniLM-L6-v2': _OnnxModel('Qdrant/all-MiniLM-L6-v2-onnx', 'model.onnx', 0.09, 'mean'),
 }
+ONNX_EMBEDDING_MODELS = tuple(_ONNX_MODELS)
 
-_ONNX_HF_SOURCE: dict[str, str] = {
-    'BAAI/bge-small-zh-v1.5': 'Qdrant/bge-small-zh-v1.5',
-    'jinaai/jina-embeddings-v2-base-zh': 'jinaai/jina-embeddings-v2-base-zh',
-    'BAAI/bge-small-en-v1.5': 'qdrant/bge-small-en-v1.5-onnx-q',
-    'sentence-transformers/all-MiniLM-L6-v2': 'qdrant/all-MiniLM-L6-v2-onnx',
-    'intfloat/multilingual-e5-large': 'qdrant/multilingual-e5-large-onnx',
-}
 
-_ONNX_WEIGHT_FILE: dict[str, str] = {
-    'BAAI/bge-small-zh-v1.5': 'model_optimized.onnx',
-    'jinaai/jina-embeddings-v2-base-zh': 'onnx/model.onnx',
-    'intfloat/multilingual-e5-large': 'model.onnx',
-    'BAAI/bge-small-en-v1.5': 'model_optimized.onnx',
-    'sentence-transformers/all-MiniLM-L6-v2': 'model.onnx',
-}
+@dataclass(frozen=True)
+class _OnnxEngine:
+    """可复用的本地模型会话和分词器"""
 
-_READY_NAME = '.ready'
+    snapshot: Path
+    session: InferenceSession
+    tokenizer: Tokenizer
+    input_names: frozenset[str]
+    model: _OnnxModel
 
-_engine: Any = None
+    def embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
+        """
+        执行单批 ONNX 推理并按模型规则将输出转换为向量
+
+        :param texts: 当前批次文本
+        :return:
+        """
+        import numpy as np
+
+        encoded = self.tokenizer.encode_batch(list(texts))
+        input_ids = np.asarray([item.ids for item in encoded], dtype=np.int64)
+        mask = np.asarray([item.attention_mask for item in encoded], dtype=np.int64)
+        tensors = {'input_ids': input_ids, 'attention_mask': mask, 'token_type_ids': np.zeros_like(input_ids)}
+        embeddings = self.session.run(None, {name: tensors[name] for name in self.input_names})[0]
+        dtype = embeddings.dtype
+        if embeddings.ndim == 3 and self.model.pooling == 'mean':
+            pooled = np.sum(embeddings, axis=1, where=mask[:, :, None].astype(bool), dtype=np.float64)
+            embeddings = pooled / np.maximum(mask.sum(axis=1, keepdims=True), 1e-9)
+        elif embeddings.ndim == 3:
+            embeddings = embeddings[:, 0]
+        if self.model.normalize:
+            if embeddings.dtype == np.float16:
+                embeddings = embeddings.astype(np.float32)
+            embeddings = embeddings / np.maximum(np.linalg.norm(embeddings, axis=1, keepdims=True), 1e-12)
+        return embeddings.astype(dtype, copy=False).tolist()
+
+
+_engine: _OnnxEngine | None = None
 _engine_lock = threading.Lock()
-_engine_model: str | None = None
 
 
 def embedding_models_dir() -> Path:
@@ -55,52 +100,28 @@ def embedding_models_dir() -> Path:
     return path
 
 
-def _model_cache_dir(model_id: str) -> Path:
+def _cached_snapshot(model_id: str) -> Path | None:
     """
-    单个模型的缓存目录
+    查找包含权重、外置张量和分词器的本地快照
 
     :param model_id: 模型 ID
     :return:
     """
-    return embedding_models_dir() / ('models--' + model_id.replace('/', '--'))
-
-
-def _cache_names(model_id: str) -> list[str]:
-    """
-    汇总 ONNX 模型缓存名称
-
-    :param model_id: 模型 ID
-    :return:
-    """
-    names = [model_id]
-    alias = _ONNX_HF_SOURCE.get(model_id)
-    if alias and alias not in names:
-        names.append(alias)
-    return names
-
-
-def _is_onnx_model_downloaded(model_id: str) -> bool:
-    """
-    判断固定目录中是否已有该 ONNX 向量模型权重
-
-    :param model_id: 模型 ID
-    :return:
-    """
-    weight = _ONNX_WEIGHT_FILE.get(model_id, 'model.onnx')
-    for name in _cache_names(model_id):
-        root = _model_cache_dir(name)
-        if (root / _READY_NAME).is_file():
-            return True
-        refs = root / 'refs' / 'main'
+    model = _ONNX_MODELS[model_id]
+    cache_dir = embedding_models_dir()
+    required_files = (model.weight, *model.external_data, *_REQUIRED_TOKENIZER_FILES)
+    for repo in dict.fromkeys((model.repo, model.repo.lower(), model_id)):
+        root = cache_dir / ('models--' + repo.replace('/', '--'))
         try:
-            if not refs.is_file():
-                continue
-            revision = refs.read_text(encoding='utf-8').strip()
+            revision = (root / 'refs' / 'main').read_text(encoding='utf-8').strip()
         except OSError:
             continue
-        if revision and (root / 'snapshots' / revision / weight).exists():
-            return True
-    return False
+        if len(revision) != 40 or any(char not in '0123456789abcdef' for char in revision):
+            continue
+        snapshot = root / 'snapshots' / revision
+        if all((snapshot / name).is_file() for name in required_files):
+            return snapshot
+    return None
 
 
 def require_onnx_model_downloaded(model_id: str) -> str:
@@ -113,7 +134,7 @@ def require_onnx_model_downloaded(model_id: str) -> str:
     selected = (model_id or '').strip()
     if selected not in ONNX_EMBEDDING_MODELS:
         raise errors.RequestError(msg='ONNX 向量模型不在目录中')
-    if not _is_onnx_model_downloaded(selected):
+    if _cached_snapshot(selected) is None:
         raise errors.RequestError(msg='所选 ONNX 向量模型尚未下载')
     return selected
 
@@ -124,10 +145,10 @@ def list_onnx_embedding_options() -> list[dict[str, object]]:
         {
             'id': model_id,
             'name': model_id,
-            'size_gb': _ONNX_SIZE_GB.get(model_id),
-            'downloaded': _is_onnx_model_downloaded(model_id),
+            'size_gb': model.size_gb,
+            'downloaded': _cached_snapshot(model_id) is not None,
         }
-        for model_id in ONNX_EMBEDDING_MODELS
+        for model_id, model in _ONNX_MODELS.items()
     ]
 
 
@@ -180,29 +201,19 @@ def _run_onnx_download(model_id: str) -> None:
     :param model_id: 模型 ID
     :return:
     """
+    model = _ONNX_MODELS[model_id]
     try:
-        os.nice(10)
-    except OSError:
-        pass
-    try:
-        from fastembed import TextEmbedding
-    except ImportError:
-        _set_download_state(status='failed', error='下载 ONNX 模型需要安装 fastembed 和 huggingface_hub')
-        return
-    try:
+        from huggingface_hub import snapshot_download
+
         _set_download_state(status='downloading', progress=0.1, model_id=model_id, error=None)
-        description = TextEmbedding._get_model_description(model_id)
-        TextEmbedding.download_model(
-            description,
-            cache_dir=str(embedding_models_dir()),
+        snapshot_download(
+            repo_id=model.repo,
+            cache_dir=embedding_models_dir(),
+            allow_patterns=[model.weight, *model.external_data, *_REQUIRED_TOKENIZER_FILES, 'special_tokens_map.json'],
             max_workers=1,
         )
-        if not _is_onnx_model_downloaded(model_id):
-            raise RuntimeError('下载完成但未找到 ONNX 权重')
-        for name in _cache_names(model_id):
-            root = _model_cache_dir(name)
-            root.mkdir(parents=True, exist_ok=True)
-            (root / _READY_NAME).write_text('1', encoding='utf-8')
+        if _cached_snapshot(model_id) is None:
+            raise RuntimeError('下载完成但 ONNX 权重、外置张量或分词器不完整')
         _set_download_state(status='done', progress=1.0, model_id=model_id, error=None)
     except Exception as exc:
         _set_download_state(status='failed', progress=0.0, model_id=model_id, error=str(exc))
@@ -221,7 +232,7 @@ def start_onnx_download(model_id: str) -> dict[str, object]:
     with _download_lock:
         if _download_state.status == 'downloading':
             raise errors.RequestError(msg='已有 ONNX 模型正在下载')
-        downloaded = _is_onnx_model_downloaded(selected)
+        downloaded = _cached_snapshot(selected) is not None
         _download_state.status = 'done' if downloaded else 'downloading'
         _download_state.progress = 1.0 if downloaded else 0.0
         _download_state.model_id = selected
@@ -237,29 +248,76 @@ def start_onnx_download(model_id: str) -> dict[str, object]:
     return get_onnx_download_status()
 
 
+def _load_engine(snapshot: Path, model: _OnnxModel) -> _OnnxEngine:
+    """
+    根据本地模型配置初始化 ONNX 会话和按批次填充的分词器
+
+    :param snapshot: 模型快照
+    :param model: 模型配置
+    :return:
+    """
+    from onnxruntime import InferenceSession
+    from tokenizers import AddedToken, Tokenizer
+
+    tokenizer = Tokenizer.from_file(str(snapshot / 'tokenizer.json'))
+    config = json.loads((snapshot / 'tokenizer_config.json').read_text(encoding='utf-8'))
+    truncation = tokenizer.truncation or {}
+    limits = [config.get(key) for key in ('model_max_length', 'max_length')]
+    tokenizer.enable_truncation(
+        max_length=min(value for value in limits if type(value) is int and value > 0),
+        direction=config.get('truncation_side') or truncation.get('direction', 'right'),
+    )
+    special_tokens_file = snapshot / 'special_tokens_map.json'
+    if special_tokens_file.is_file():
+        tokens = json.loads(special_tokens_file.read_text(encoding='utf-8'))
+        for value in tokens.values():
+            for token in value if isinstance(value, list) else [value]:
+                tokenizer.add_special_tokens([AddedToken(**token) if isinstance(token, dict) else token])
+    padding = tokenizer.padding or {}
+    pad_token = padding.get('pad_token') or config['pad_token']
+    pad_id = padding.get('pad_id')
+    if pad_id is None:
+        pad_id = tokenizer.token_to_id(pad_token)
+    if pad_id is None:
+        raise ValueError('分词器缺少填充标记')
+    tokenizer.enable_padding(
+        direction=config.get('padding_side') or padding.get('direction', 'right'),
+        pad_id=pad_id,
+        pad_type_id=padding.get('pad_type_id', 0),
+        pad_token=pad_token,
+        pad_to_multiple_of=padding.get('pad_to_multiple_of'),
+    )
+    session = InferenceSession(str(snapshot / model.weight), providers=['CPUExecutionProvider'])
+    return _OnnxEngine(snapshot, session, tokenizer, frozenset(node.name for node in session.get_inputs()), model)
+
+
 def embed_onnx_texts(model_id: str, texts: Sequence[str]) -> list[list[float]]:
     """
-    使用本地 ONNX / fastembed 生成文本向量
+    分批使用本地 ONNX 模型生成文本向量
 
-    :param model_id: fastembed 模型 ID
+    :param model_id: ONNX 模型 ID
     :param texts: 文本列表
     :return:
     """
     if not texts:
         return []
-    selected = require_onnx_model_downloaded(model_id)
-    try:
-        from fastembed import TextEmbedding
-    except ImportError as exc:
-        raise errors.RequestError(msg='本地 ONNX 向量需要安装 fastembed') from exc
-    global _engine, _engine_model
+    selected = model_id.strip()
+    if selected not in _ONNX_MODELS:
+        raise errors.RequestError(msg='ONNX 向量模型不在目录中')
+    snapshot = _cached_snapshot(selected)
+    if snapshot is None:
+        raise errors.RequestError(msg='所选 ONNX 向量模型尚未下载')
+    model = _ONNX_MODELS[selected]
+    global _engine
     with _engine_lock:
-        if _engine is None or _engine_model != selected:
+        if _engine is None or _engine.snapshot != snapshot:
             try:
-                _engine = TextEmbedding(model_name=selected, cache_dir=str(embedding_models_dir()))
-                _engine_model = selected
+                _engine = _load_engine(snapshot, model)
             except Exception as exc:
                 raise errors.RequestError(msg='本地 ONNX 向量模型加载失败，请确认已下载该模型') from exc
         engine = _engine
-    vectors = list(engine.embed(list(texts)))
-    return [[float(value) for value in vector] for vector in vectors]
+
+    vectors: list[list[float]] = []
+    for batch in batched(texts, 32):
+        vectors.extend(engine.embed_batch(batch))
+    return vectors

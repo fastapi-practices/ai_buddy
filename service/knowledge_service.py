@@ -7,6 +7,7 @@ import httpx
 
 from fastapi import UploadFile
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import BinaryContent
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +30,7 @@ from backend.plugin.ai_buddy.enums import (
 )
 from backend.plugin.ai_buddy.model import AIBuddyKnowledge
 from backend.plugin.ai_buddy.provider.base import normalize_provider_api_host
+from backend.plugin.ai_buddy.provider.openai import embed_openai_documents
 from backend.plugin.ai_buddy.provider.registry import get_provider_adapter
 from backend.plugin.ai_buddy.schema.knowledge import CreateAIBuddyKnowledgeParam
 from backend.plugin.ai_buddy.service.default_model_service import ai_buddy_default_model_service
@@ -185,29 +187,29 @@ class AIBuddyKnowledgeService:
             multimodal = host.endswith('/embeddings/multimodal') or model_id.lower().startswith(
                 'doubao-embedding-vision'
             )
-            url = host if host.endswith(('/embeddings', '/embeddings/multimodal')) else f'{host}/embeddings'
-            if multimodal and not url.endswith('/multimodal'):
-                url += '/multimodal'
-            async with httpx.AsyncClient(timeout=30) as client:
-                headers = {'Authorization': f'Bearer {provider.api_key.strip()}'}
-                if not multimodal:
-                    response = await client.post(url, headers=headers, json={'model': model_id, 'input': list(texts)})
-                    error_text = response.text.lower() if response.status_code == 400 else ''
-                    if response.status_code == 400 and (
+            base_url = host.removesuffix('/embeddings/multimodal').removesuffix('/embeddings')
+            api_key = provider.api_key.strip()
+            embeddings: list[list[float]] = []
+            if not multimodal:
+                try:
+                    embeddings = await embed_openai_documents(
+                        model_name=model_id, base_url=base_url, api_key=api_key, texts=texts
+                    )
+                except ModelHTTPError as exc:
+                    error_text = str(exc.body).lower()
+                    if exc.status_code != 400 or not (
                         '/embeddings/multimodal' in error_text
                         or ('doubao-embedding-vision' in error_text and 'does not support this api' in error_text)
                     ):
-                        multimodal = True
-                        url += '/multimodal'
-                    else:
-                        response.raise_for_status()
-                        data = response.json().get('data')
-                if multimodal:
+                        raise
+                    multimodal = True
+            if multimodal:
+                async with httpx.AsyncClient(timeout=30) as client:
+                    headers = {'Authorization': f'Bearer {api_key}'}
                     # 多模态接口会融合一次输入为一个向量，切片需要独立请求
-                    data = []
                     for text in texts:
                         response = await client.post(
-                            url,
+                            f'{base_url}/embeddings/multimodal',
                             headers=headers,
                             json={
                                 'model': model_id,
@@ -219,15 +221,12 @@ class AIBuddyKnowledgeService:
                         item = response.json().get('data')
                         if not isinstance(item, dict):
                             raise TypeError('多模态嵌入接口返回向量无效')
-                        data.append(item)
-            if not isinstance(data, list) or len(data) != len(texts):
-                raise ValueError('嵌入接口返回数量不匹配')
-            embeddings: list[list[float]] = []
-            for item in sorted(data, key=lambda row: int(row.get('index', 0))):
-                vector = item.get('embedding')
-                if not isinstance(vector, list) or not vector:
-                    raise ValueError('嵌入接口返回向量无效')
-                embeddings.append([float(value) for value in vector])
+                        vector = item.get('embedding')
+                        if not isinstance(vector, list):
+                            raise TypeError('多模态嵌入接口返回向量无效')
+                        embeddings.append([float(value) for value in vector])
+            if len(embeddings) != len(texts) or any(not vector for vector in embeddings):
+                raise ValueError('嵌入接口返回向量无效或数量不匹配')
         except Exception as exc:
             log.warning(f'嵌入模型调用失败: {exc}')
             raise errors.RequestError(msg='向量化失败，请检查供应商和模型') from exc

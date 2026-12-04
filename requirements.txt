@@ -16,14 +16,13 @@ lark-oapi==1.9.0
 octop-gateway==1.0.6
 pypdf==7.2.0
 pypdfium2==5.15.2
-# fastembed 0.9.1 要求 pillow<14、huggingface-hub<2、loguru<0.8
 pillow==13.0.0
 python-docx==1.2.0
 python-pptx==1.0.2
 openpyxl==3.1.5
 office-oxide==0.1.17
-# fastembed 0.9.1 要求 huggingface-hub<2
-huggingface-hub==1.33.0
-fastembed==0.9.1
+huggingface-hub==2.5.0
+numpy==2.5.5
+tokenizers==0.23.3
 rapidocr==3.10.0
 onnxruntime==1.32.0

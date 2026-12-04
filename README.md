@@ -183,6 +183,7 @@ AI_BUDDY_PADDLEOCR_API_URL: str = ''
 3. 在客户端选择模型和助手，发起对话或工作任务，管理个人 MCP、知识、技能与产物；通道绑定和对话定时也在客户端完成
 4. 知识库支持 Markdown、TXT、CSV、JSON、HTML、XML、YAML、常见源码、PDF、Word、PowerPoint、Excel、图片和 zip；客户端在本地完成 OCR，并通过 `texts`（JSON，键为文件名或 zip 内路径）提交文本，客户端入口不接受服务端 OCR；后台管理入口使用 `AI_BUDDY_OCR_BACKEND` 指定的服务端引擎处理图片和扫描页，不再提供服务器系统 OCR，也没有自动回退
 5. 上传的原始文件始终保留在 S3，图片仍以图片保存，OCR 只生成用于检索的抽取正文；知识详情的原始文件入口可读取原始文件
+   使用本地 ONNX 向量模型时，完整的旧模型缓存可直接复用。下载受网络限制时，可在服务进程环境中设置 `HF_HUB_DISABLE_XET=1`，通过 HTTP 下载
 6. 编码任务使用独立会话，选择桌面本机工作区或服务端沙箱；使用 ACP 外部助手前，先在本机安装并登录对应 Agent，再通过桌面连接
 7. 服务端沙箱只提供 OpenSandbox，必须由运维在服务器自部署 OpenSandbox 服务端并远程运行，不在用户本机启动；配置 `AI_BUDDY_OPENSANDBOX_DOMAIN` 后执行选项接口标记沙箱可用，未配置时标记不可用并强制使用本地执行
 8. 工作模式只有已配置可用服务端沙箱时才装配沙箱工具，用于生成和编辑 Excel、PPT、Word、PDF；未配置沙箱时禁用这些工具
