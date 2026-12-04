@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any, override
@@ -23,6 +23,7 @@ from pydantic_ai import CapabilityEvent
 from pydantic_ai.messages import TextPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 
+from backend.plugin.ai_buddy.agent.capabilities.user_input import BuddyUserInputEvent
 from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps
 from backend.plugin.ai_buddy.utils.ag_ui import encode_ag_ui_event
 from backend.plugin.ai_buddy.utils.citation import text_part_citations
@@ -60,6 +61,19 @@ class BuddyAGUIEventStream(AGUIEventStream):
     lifecycle_events: list[dict[str, Any]] = field(default_factory=list)
     deps: ChatAgentDeps | None = None
     activities: dict[str, ActivityMessage] = field(default_factory=dict)
+    event_publisher: Callable[[str], Awaitable[None]] | None = None
+
+    async def publish_user_input(self, request: dict[str, Any]) -> None:
+        """
+        直接发布待答复事件，避免 SDK 等待回复时堵住当前事件迭代
+
+        :param request: 输入请求的公开状态
+        :return:
+        """
+        if self.event_publisher is None:
+            return
+        async for event in self.handle_capability_event(BuddyUserInputEvent(request=request)):
+            await self.event_publisher(self.encode_event(event))
 
     @override
     async def on_error(self, error: Exception) -> AsyncIterator[BaseEvent]:
@@ -175,14 +189,19 @@ class BuddyAGUIAdapter(AGUIAdapter):
     lifecycle_events: list[dict[str, Any]] = field(default_factory=list)
     deps: ChatAgentDeps | None = None
     activities: dict[str, ActivityMessage] = field(default_factory=dict)
+    event_publisher: Callable[[str], Awaitable[None]] | None = None
 
     def build_event_stream(self) -> BuddyAGUIEventStream:
         """构建支持能力生命周期通知的 AG-UI 事件流"""
-        return BuddyAGUIEventStream(
+        stream = BuddyAGUIEventStream(
             self.run_input,
             accept=self.accept,
             ag_ui_version=self.ag_ui_version,
             lifecycle_events=self.lifecycle_events,
             deps=self.deps,
             activities=self.activities,
+            event_publisher=self.event_publisher,
         )
+        if self.deps is not None and self.event_publisher is not None:
+            self.deps.publish_user_input = stream.publish_user_input
+        return stream

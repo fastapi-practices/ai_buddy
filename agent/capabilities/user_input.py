@@ -1,8 +1,12 @@
+from asyncio import TaskGroup
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic_ai import CapabilityEvent, RunContext
-from pydantic_ai.capabilities import Toolset
+from pydantic import TypeAdapter
+from pydantic_ai import CallDeferred, CapabilityEvent, RunContext
+from pydantic_ai.capabilities import CombinedCapability, HandleDeferredToolCalls, Toolset
+from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 from pydantic_ai.toolsets import FunctionToolset
 
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
@@ -23,7 +27,7 @@ class BuddyUserInputEvent(
     request: dict[str, Any]
 
 
-async def ask_user(ctx: RunContext[ChatAgentDeps], title: str, questions: list[AIBuddyInputQuestion]) -> dict[str, Any]:
+def ask_user(ctx: RunContext[ChatAgentDeps], title: str, questions: list[AIBuddyInputQuestion]) -> dict[str, Any]:
     """
     向用户提出最多十个文本、单选或多选问题并等待回复；不得索取密码和密钥
 
@@ -34,24 +38,53 @@ async def ask_user(ctx: RunContext[ChatAgentDeps], title: str, questions: list[A
     """
     if not ctx.deps.conversation_id:
         return {'cancelled': True, 'reason': '当前运行没有可交互的对话'}
+    del title, questions
+    raise CallDeferred(kind='question')
 
-    async def emit(request: dict[str, Any]) -> None:
+
+async def answer_user_questions(
+    ctx: RunContext[ChatAgentDeps], requests: DeferredToolRequests
+) -> DeferredToolResults | None:
+    """
+    通过工作会话等待用户答复，只处理本能力提出的问题
+
+    :param ctx: 运行上下文
+    :param requests: 当前批次的待决工具调用
+    :return:
+    """
+    calls = [
+        call
+        for call in requests.calls
+        if call.tool_name == ask_user.__name__ and requests.kind(call.tool_call_id) == 'question'
+    ]
+    if not calls:
+        return None
+    conversation_id = ctx.deps.conversation_id
+    publish = ctx.deps.publish_user_input
+    if not conversation_id or publish is None:
+        return requests.build_results(calls={call.tool_call_id: {'cancelled': True} for call in calls})
+    question_list = TypeAdapter(list[AIBuddyInputQuestion])
+
+    async def answer(call: ToolCallPart) -> dict[str, Any]:
         """
-        发布本轮运行的界面事件
+        等待单次工具调用的答复
 
-        :param request: 当前请求
+        :param call: 待答复的工具调用
         :return:
         """
-        await ctx.emit(BuddyUserInputEvent(request=request))
+        args = requests.validated_args[call.tool_call_id]
+        result = await wait_for_input(
+            conversation_id=conversation_id,
+            title=args['title'],
+            questions=question_list.validate_python(args['questions']),
+            emit=publish,
+            tool_call_id=call.tool_call_id,
+        )
+        return {'cancelled': True} if result is None else {'answers': result}
 
-    result = await wait_for_input(
-        conversation_id=ctx.deps.conversation_id,
-        title=title,
-        questions=questions,
-        emit=emit,
-        tool_call_id=ctx.tool_call_id,
-    )
-    return {'cancelled': True} if result is None else {'answers': result}
+    async with TaskGroup() as group:
+        pending = {call.tool_call_id: group.create_task(answer(call)) for call in calls}
+    return requests.build_results(calls={call_id: task.result() for call_id, task in pending.items()})
 
 
 def build_user_input_capability(ctx: CapabilityContext) -> CapabilityResult:
@@ -72,4 +105,7 @@ def build_user_input_capability(ctx: CapabilityContext) -> CapabilityResult:
         return CapabilityResult(capability=None)
     toolset: FunctionToolset[ChatAgentDeps] = FunctionToolset[ChatAgentDeps]()
     toolset.tool(ask_user)
-    return CapabilityResult(capability=Toolset(toolset), introduces_function_tool_source=True)
+    return CapabilityResult(
+        capability=CombinedCapability([Toolset(toolset), HandleDeferredToolCalls(answer_user_questions)]),
+        introduces_function_tool_source=True,
+    )

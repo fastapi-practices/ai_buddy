@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import hashlib
 import json
@@ -19,6 +18,7 @@ from backend.plugin.ai_buddy.enums import AIBuddyInputQuestionKind, AIBuddyInput
 from backend.plugin.ai_buddy.schema.input_request import AIBuddyInputQuestion, ResolveAIBuddyInputRequestParam
 
 _INPUT_TTL = 30 * 60
+_INPUT_RECHECK_SECONDS = 1
 _RESOLVE_INPUT = """
 local pending = redis.call('get', KEYS[1])
 if not pending or redis.call('exists', KEYS[3]) == 1 then return 0 end
@@ -27,6 +27,8 @@ if redis.call('get', KEYS[2]) ~= record.run_id or record.status ~= ARGV[3] then 
 record.status = ARGV[1]
 record.response = cjson.decode(ARGV[2])
 redis.call('set', KEYS[1], cjson.encode(record), 'KEEPTTL')
+redis.call('lpush', KEYS[4], '1')
+redis.call('pexpire', KEYS[4], redis.call('pttl', KEYS[1]))
 return 1
 """
 
@@ -131,10 +133,11 @@ async def resolve_input_request(*, conversation_id: str, request_id: str, obj: R
             response['answers'] = answers
     accepted = await client.eval(
         _RESOLVE_INPUT,
-        3,
+        4,
         key,
         shared_chat_run_store._key(conversation_id, 'owner'),
         shared_chat_run_store._key(conversation_id, 'cancel'),
+        f'{key}:ready',
         AIBuddyInputRequestStatus.cancelled if obj.cancelled else AIBuddyInputRequestStatus.answered,
         json.dumps(response, ensure_ascii=False),
         AIBuddyInputRequestStatus.pending,
@@ -189,11 +192,14 @@ async def wait_for_input(
     if not secret and (not questions or len(questions) > 10 or len({item.id for item in questions}) != len(questions)):
         raise errors.RequestError(msg='问题数量或 ID 无效')
     client = shared_chat_run_store.client
-    run_id = await client.get(shared_chat_run_store._key(conversation_id, 'owner'))
+    owner_key = shared_chat_run_store._key(conversation_id, 'owner')
+    cancel_key = shared_chat_run_store._key(conversation_id, 'cancel')
+    run_id = await client.get(owner_key)
     if not run_id:
         raise errors.ConflictError(msg='当前对话没有运行中的任务')
     request_id = uuid4().hex
     key = _key(conversation_id, request_id)
+    ready_key = f'{key}:ready'
     record = {
         'request_id': request_id,
         'run_id': run_id,
@@ -205,19 +211,14 @@ async def wait_for_input(
         'expires_at': int(time.time()) + _INPUT_TTL,
         **({'secret': secret} if secret else {}),
     }
-    await client.set(key, json.dumps(record, ensure_ascii=False), ex=_INPUT_TTL)
-    await client.sadd(_index_key(conversation_id), request_id)
-    await client.expire(_index_key(conversation_id), _INPUT_TTL)
     try:
+        await client.set(key, json.dumps(record, ensure_ascii=False), ex=_INPUT_TTL)
+        await client.sadd(_index_key(conversation_id), request_id)
+        await client.expire(_index_key(conversation_id), _INPUT_TTL)
         await emit(public_request(record))
         while True:
-            if await client.get(shared_chat_run_store._key(conversation_id, 'owner')) != run_id or await client.exists(
-                shared_chat_run_store._key(conversation_id, 'cancel')
-            ):
-                await emit({**public_request(record), 'status': AIBuddyInputRequestStatus.cancelled})
-                return None
-            raw = await client.get(key)
-            if not raw:
+            owner, cancelled, raw = await client.mget([owner_key, cancel_key, key])
+            if owner != run_id or cancelled is not None or not raw:
                 await emit({**public_request(record), 'status': AIBuddyInputRequestStatus.cancelled})
                 return None
             current = json.loads(raw)
@@ -230,7 +231,8 @@ async def wait_for_input(
                     ciphertext = current['response']['encrypted_secret']
                     return SecretStr(_secret_cipher().decrypt(ciphertext.encode(), ttl=_INPUT_TTL).decode())
                 return current['response']['answers']
-            await asyncio.sleep(0.1)
+            # 答复可立即唤醒，超时后重新检查运行租约和取消状态
+            await client.blpop(ready_key, timeout=_INPUT_RECHECK_SECONDS)
     finally:
-        await client.delete(key)
+        await client.delete(key, ready_key)
         await client.srem(_index_key(conversation_id), request_id)

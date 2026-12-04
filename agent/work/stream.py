@@ -384,6 +384,7 @@ async def build_streaming_response(
             allow_uploaded_files=True,
             preserve_file_data=True,
             deps=deps,
+            event_publisher=active_run.publish,
         )
         deferred_tool_results = adapter.deferred_tool_results
         if frontend_tool_results is not None:

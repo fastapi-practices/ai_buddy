@@ -201,12 +201,14 @@ async def resume_interrupted_run(*, context: RecoveryContext, run_id: str) -> bo
                 origin=origin,
             )
         deps = ChatAgentDeps(user_id=context.user_id, conversation_id=conversation_id)
+        run = ActiveChatRun(run_id=run_id, conversation_id=conversation_id)
         adapter = BuddyAGUIAdapter(
             agent=agent,
             run_input=RunAgentInput(thread_id=conversation_id, run_id=run_id, messages=[], tools=[], context=[]),
             allow_uploaded_files=True,
             preserve_file_data=True,
             deps=deps,
+            event_publisher=run.publish,
         )
         event_stream_handler = adapter.build_event_stream()
         await shared_chat_run_store.set_event_log_meta(
@@ -231,7 +233,6 @@ async def resume_interrupted_run(*, context: RecoveryContext, run_id: str) -> bo
             on_complete=lifecycle.complete,
             on_cancel=lifecycle.cancel,
         )
-        run = ActiveChatRun(run_id=run_id, conversation_id=conversation_id)
         await _publish_events(
             conversation_id=conversation_id,
             run=run,

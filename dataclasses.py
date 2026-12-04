@@ -240,6 +240,7 @@ class ChatAgentDeps:
     user_id: int
     conversation_id: str | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    publish_user_input: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
 
 @dataclass(slots=True)
