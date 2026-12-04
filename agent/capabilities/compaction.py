@@ -9,6 +9,7 @@ from pydantic_ai_harness.compaction import (
     CompactOnRequest,
     CompactionStrategy,
     DeduplicateFileReads,
+    FallbackCompaction,
     RelevanceCompaction,
     SlidingWindowCompaction,
     SummarizingCompaction,
@@ -58,9 +59,13 @@ async def _notify_compaction(
     :param compact: 实际执行压缩的钩子
     :return:
     """
-    count = len(ctx.messages)
-    tokens = estimate_token_count(ctx.messages, tokenizer)
+    previous = list(ctx.messages)
     result = await compact(ctx, request_context)
+    if result is request_context:
+        return result
+
+    count = len(previous)
+    tokens = estimate_token_count(previous, tokenizer)
     next_tokens = estimate_token_count(ctx.messages, tokenizer)
     if count != len(ctx.messages) or tokens != next_tokens:
         await ctx.emit(
@@ -197,7 +202,12 @@ def build_compact_on_request_capability(ctx: CapabilityContext) -> CapabilityRes
     )
     return CapabilityResult(
         capability=ObservableCompactOnRequest(
-            SummarizingCompaction(model=ctx.model, max_tokens=1, keep_messages=keep_messages),
+            FallbackCompaction(
+                fallback_chain=[
+                    SummarizingCompaction(model=ctx.model, max_tokens=1, keep_messages=keep_messages),
+                    SlidingWindowCompaction(max_messages=keep_messages, keep_messages=keep_messages),
+                ],
+            ),
             min_tokens=_COMPACT_ON_REQUEST_MIN_TOKENS,
             max_per_run=_COMPACT_ON_REQUEST_MAX_PER_RUN,
         ),

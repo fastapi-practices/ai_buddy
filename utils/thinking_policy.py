@@ -37,8 +37,10 @@ def resolve_thinking_policy(
     requested = forwarded_props.thinking
     overrides = {key for key in forwarded_props.extra_body or {} if is_thinking_override_key(key)}
     if overrides:
-        raise errors.RequestError(msg='请使用 thinking 参数而非 extra_body 修改思考强度')
-    if requested is not None and AIBuddyModelCapability.thinking not in capabilities:
+        raise errors.RequestError(msg='请使用 thinking 或 thinking_summary 参数配置思考')
+    if (
+        requested is not None or forwarded_props.thinking_summary is not None
+    ) and AIBuddyModelCapability.thinking not in capabilities:
         raise errors.RequestError(msg='当前模型未启用思考能力')
     if policy is None:
         if requested is not None:

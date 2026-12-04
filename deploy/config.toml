@@ -12,10 +12,10 @@ level = "INFO"
 
 [runtime]
 type = "docker"
-execd_image = "opensandbox/execd:release-1.2.1"
+execd_image = "opensandbox/execd:release-1.3.0"
 
 [egress]
-image = "opensandbox/egress:release-1.2.1"
+image = "opensandbox/egress:release-1.3.0"
 mode = "dns+nft"
 
 [docker]

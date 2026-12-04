@@ -3,6 +3,7 @@ from pydantic_ai.models import Model
 from backend.common.exception import errors
 from backend.plugin.ai_buddy.dataclasses import AIBuddyInvocationContext, CapabilityContext
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType, AIBuddyModelKind, AIBuddyProviderType
+from backend.plugin.ai_buddy.model import AIBuddyModel
 from backend.plugin.ai_buddy.policy.registry import validate_ai_buddy_invocation
 from backend.plugin.ai_buddy.service.model_service import ai_buddy_model_service
 from backend.plugin.ai_buddy.utils.model_catalog import apply_catalog_profile
@@ -27,9 +28,9 @@ def auxiliary_model_name(ctx: CapabilityContext, value: str) -> str:
     return name
 
 
-async def bind_auxiliary_model(ctx: CapabilityContext, name: str) -> Model:
+async def validate_auxiliary_model(ctx: CapabilityContext, name: str) -> AIBuddyModel:
     """
-    校验模型归属与调用策略，并复用本轮供应商和客户端
+    校验辅助模型归属、类型和调用策略
 
     :param ctx: 运行上下文
     :param name: 模型名称
@@ -56,6 +57,18 @@ async def bind_auxiliary_model(ctx: CapabilityContext, name: str) -> Model:
                 conversation_id=ctx.conversation_id,
             ),
         )
+    return model
+
+
+async def bind_auxiliary_model(ctx: CapabilityContext, name: str) -> Model:
+    """
+    绑定经过校验的辅助模型，复用本轮供应商客户端
+
+    :param ctx: 运行上下文
+    :param name: 模型名称
+    :return:
+    """
+    model = await validate_auxiliary_model(ctx, name)
     if ctx.model is None:
         raise errors.RequestError(msg='当前会话缺少辅助模型所需的供应商配置')
     if name == ctx.model.model_name:

@@ -5,6 +5,7 @@ from pydantic_ai.exceptions import (
     ModelAuthenticationError,
     ModelConnectionError,
     ModelContextWindowExceededError,
+    ModelFeatureUnsupportedError,
     ModelNotFoundError,
     ModelQuotaExceededError,
     ModelRateLimitError,
@@ -70,7 +71,7 @@ def build_run_error_payload(
         payload['message'] = getattr(error, 'message', None) or payload['reason']
         payload.update({
             attr: value
-            for attr in ('status_code', 'model_name', 'suggested_model_id', 'retry_after')
+            for attr in ('status_code', 'model_name', 'suggested_model_id', 'retry_after', 'feature')
             if (value := getattr(error, attr, None)) is not None
         })
         body = getattr(error, 'body', None)
@@ -92,6 +93,7 @@ def build_run_error_payload(
             (ModelContextWindowExceededError, 'model_context_exceeded', '模型上下文超限，请压缩历史或更换模型', False),
             (ModelAuthenticationError, 'model_auth_failed', '模型供应商认证失败，请检查 API Key 与模型访问权限', False),
             (ModelNotFoundError, 'model_not_found', '模型不存在或无权访问，请检查模型名称与供应商配置', False),
+            (ModelFeatureUnsupportedError, 'model_feature_unsupported', '当前模型不支持本轮所需能力', False),
             # 兜底的请求被拒绝，供应商给出的具体原因比固定文案更有用，需放在上面几个子类之后
             (ModelRequestRejectedError, 'model_request_rejected', None, False),
             (ModelUnavailableError, 'model_unavailable', '模型暂时不可用，请稍后重试', True),

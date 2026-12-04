@@ -3,7 +3,7 @@ from typing import Any
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import Caching
 from pydantic_ai_harness.repair_tool_arguments import RepairToolArguments
-from pydantic_ai_harness.subagents import DynamicAgentSpec, DynamicAgents, SubAgent, SubAgents, TaskControl
+from pydantic_ai_harness.sub_agents import DynamicAgentSpec, DynamicAgents, SubAgent, SubAgents, TaskControl
 
 from backend.core.conf import settings
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
@@ -14,7 +14,6 @@ from backend.plugin.ai_buddy.crud.crud_subagent import ai_buddy_subagent_dao
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
-from backend.plugin.ai_buddy.security.jev import build_jev_capabilities
 from backend.plugin.ai_buddy.utils.run_timeout import resolve_run_timeout
 
 
@@ -66,7 +65,6 @@ async def build_subagents_capability(ctx: CapabilityContext) -> CapabilityResult
             task_control=_build_task_control(ctx),
             shared_capabilities=[
                 RepairToolArguments(),
-                *build_jev_capabilities(allow_ask=False),
                 build_tool_policy_hooks(
                     policies=ctx.forwarded_props.tool_policies or {},
                     mcp_approve_writes=ctx.forwarded_props.mcp_approve_writes,

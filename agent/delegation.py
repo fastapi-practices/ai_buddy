@@ -10,7 +10,7 @@ import anyio
 from pydantic_ai import AgentRunResult, CapabilityEvent, RunContext
 from pydantic_ai.capabilities import WrapRunHandler
 from pydantic_ai.output import OutputContext
-from pydantic_ai_harness.subagents import DelegationReports, DelegationTaskEvent, DelegationTasks
+from pydantic_ai_harness.sub_agents import DelegationReports, DelegationTaskEvent, DelegationTasks
 
 from backend.database.redis import redis_client
 from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps

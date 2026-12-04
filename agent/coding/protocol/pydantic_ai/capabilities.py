@@ -1,17 +1,19 @@
-from dataclasses import replace
-from typing import Any
+from typing import Any, override
 
+from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext
-from pydantic_ai.capabilities import AbstractCapability, PrepareTools
+from pydantic_ai.capabilities import AbstractCapability, PrepareTools, ToolSearch
 from pydantic_ai.capabilities.hooks import Hooks
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.tools import ToolDefinition
+from pydantic_ai_harness.require_verification import RequireVerification
 from pydantic_ai_harness.smart_search import SmartSearch
 
 from backend.common.exception import errors
 from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.capabilities.capability_registry import build_profile_capabilities
+from backend.plugin.ai_buddy.agent.capabilities.extensions import build_extension_capabilities
 from backend.plugin.ai_buddy.agent.coding.protocol.base import WaitApproval
 from backend.plugin.ai_buddy.agent.delegation import BuddyDelegationReports
 from backend.plugin.ai_buddy.agent.models import auxiliary_model_name, bind_auxiliary_model
@@ -19,11 +21,60 @@ from backend.plugin.ai_buddy.dataclasses import AgentToolCall, CapabilityContext
 from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyPermissionMode, AIBuddyToolPolicy
 from backend.plugin.ai_buddy.provider.base import ProviderAdapter
 from backend.plugin.ai_buddy.schema.chat import AIBuddyForwardedPropsParam
+from backend.plugin.ai_buddy.schema.test_report import GetAIBuddyTestReportDetail
 from backend.plugin.ai_buddy.security.tool_policy import (
     SANDBOX_CONFIRM_TOOLS,
     is_mcp_tool,
     resolve_tool_policy_with_dependencies,
 )
+
+
+class CodingVerification(RequireVerification[ChatAgentDeps]):
+    """用结构化测试结果驱动 SDK 验证状态，保留原始工具返回"""
+
+    @override
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[ChatAgentDeps],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        result: Any,
+    ) -> Any:
+        """
+        将现有测试报告映射为 SDK 可判断的命令结果
+
+        :param ctx: 运行上下文
+        :param call: 工具调用
+        :param tool_def: 工具定义
+        :param args: 已校验参数
+        :param result: 工具结果
+        :return:
+        """
+        verification_result = result
+        if call.tool_name == 'run_tests':
+            verification_result = '[exit code: unavailable]'
+            try:
+                report = GetAIBuddyTestReportDetail.model_validate_json(result)
+            except ValidationError:
+                pass
+            else:
+                execution = report.execution
+                if execution.output_complete and execution.result_available and execution.exit_code == 0:
+                    verification_result = 'Test passed'
+        elif (
+            call.tool_name in {'write_file', 'edit_file'}
+            and isinstance(result, str)
+            and result.startswith((
+                '错误：',
+                '工具已被拒绝:',
+                '用户未批准此操作',
+            ))
+        ):
+            return result
+        await super().after_tool_execute(ctx, call=call, tool_def=tool_def, args=args, result=verification_result)
+        return result
 
 
 async def build_coding_capabilities(
@@ -72,6 +123,8 @@ async def build_coding_capabilities(
         )
         assembly = await build_profile_capabilities(mode=AIBuddyAgentMode.coding, context=ctx)
         capabilities.extend(assembly.capabilities)
+        extension_results = await build_extension_capabilities(context=ctx)
+        capabilities.extend(result.capability for result in extension_results if result.capability is not None)
         if props.smart_search_model:
             if spec.run_context.sandbox is None:
                 raise errors.RequestError(msg='代码语义搜索需要已连接的工作区')
@@ -83,7 +136,7 @@ async def build_coding_capabilities(
         tool_defs: list[ToolDefinition],
     ) -> list[ToolDefinition]:
         """
-        按本轮策略过滤编码工具，并延迟加载 MCP 工具
+        按本轮策略过滤编码工具
 
         :param run_ctx: 运行上下文
         :param tool_defs: 工具定义列表
@@ -98,6 +151,7 @@ async def build_coding_capabilities(
 
     capabilities.extend((
         PrepareTools(prepare_tools),
+        ToolSearch(tools={'ai_buddy_source': 'mcp'}),
         _build_resource_policy_hooks(
             spec=spec, props=props, bound_tool_names=bound_tool_names, wait_approval=wait_approval
         ),
@@ -112,7 +166,7 @@ def prepare_coding_tools(
     mcp_approve_writes: bool,
 ) -> list[ToolDefinition]:
     """
-    隐藏显式拒绝的编码工具，并延迟暴露 MCP 工具
+    隐藏显式拒绝的编码工具
 
     :param tool_defs: 本轮工具定义
     :param policies: 工具名到策略的映射
@@ -130,7 +184,7 @@ def prepare_coding_tools(
         )
         if policy == AIBuddyToolPolicy.deny:
             continue
-        prepared.append(replace(tool_def, defer_loading=True) if is_mcp else tool_def)
+        prepared.append(tool_def)
     return prepared
 
 

@@ -9,7 +9,6 @@ from pydantic_ai.capabilities import (
     ModelFallback,
     RaiseContentFilterError,
     ReinjectSystemPrompt,
-    SetToolMetadata,
     Thinking,
     UseThreadExecutor,
 )
@@ -43,7 +42,6 @@ from backend.plugin.ai_buddy.enums import (
 )
 from backend.plugin.ai_buddy.provider.base import ProviderAdapter
 from backend.plugin.ai_buddy.schema.chat import AIBuddyForwardedPropsParam
-from backend.plugin.ai_buddy.security.jev import is_jev_tool_risk
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 
 _TOOL_EXECUTOR = ThreadPoolExecutor(
@@ -119,7 +117,6 @@ async def assemble_capabilities(
         capabilities.extend((
             ReinjectSystemPrompt(),
             UseThreadExecutor(_TOOL_EXECUTOR),
-            SetToolMetadata(tools=lambda _ctx, tool_def: is_jev_tool_risk(tool_def.name), ai_buddy_high_risk=True),
             DetectLoops(),
         ))
         if step_persistence_enabled(forwarded_props):

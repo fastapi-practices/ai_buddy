@@ -1,7 +1,7 @@
-from dataclasses import replace
+from typing import Any
 
 from pydantic_ai import ApprovalRequired, ModelRetry, RunContext
-from pydantic_ai.capabilities import PrepareTools
+from pydantic_ai.capabilities import PrepareTools, ToolSearch
 from pydantic_ai.capabilities.hooks import Hooks
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
@@ -64,8 +64,8 @@ def build_tool_policy_hooks(
         *,
         call: ToolCallPart,
         tool_def: ToolDefinition,
-        args: object,
-    ) -> object:
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
         """
         记录工具启动并应用审批策略
 
@@ -90,7 +90,7 @@ def build_tool_policy_hooks(
                 run_id=run_ctx.run_id,
                 tool_call_id=call.tool_call_id,
                 tool_name=call.tool_name,
-                arguments=call.args_as_dict(),
+                arguments=args,
                 approved=run_ctx.tool_call_approved,
             )
             if not run_ctx.tool_call_approved:
@@ -130,7 +130,7 @@ def prepare_work_tools(
     mcp_approve_writes: bool,
 ) -> list[ToolDefinition]:
     """
-    隐藏显式拒绝的工具，并延迟暴露 MCP 工具
+    隐藏显式拒绝的工具
 
     :param tool_defs: 本轮工具定义
     :param policies: 工具名到策略的映射
@@ -146,7 +146,7 @@ def prepare_work_tools(
         )
         if policy == AIBuddyToolPolicy.deny:
             continue
-        prepared.append(replace(tool_def, defer_loading=True) if is_mcp_tool(tool_def) else tool_def)
+        prepared.append(tool_def)
     return prepared
 
 
@@ -171,7 +171,7 @@ async def build_runtime_hooks_capability(ctx: CapabilityContext) -> list[Capabil
         tool_defs: list[ToolDefinition],
     ) -> list[ToolDefinition]:
         """
-        按本轮策略过滤工具，并延迟加载 MCP 工具
+        按本轮策略过滤工具
 
         :param run_ctx: 运行上下文
         :param tool_defs: 工具定义列表
@@ -184,4 +184,8 @@ async def build_runtime_hooks_capability(ctx: CapabilityContext) -> list[Capabil
             mcp_approve_writes=ctx.forwarded_props.mcp_approve_writes,
         )
 
-    return [CapabilityResult(capability=hooks), CapabilityResult(capability=PrepareTools(prepare_tools))]
+    return [
+        CapabilityResult(capability=hooks),
+        CapabilityResult(capability=PrepareTools(prepare_tools)),
+        CapabilityResult(capability=ToolSearch(tools={'ai_buddy_source': 'mcp'})),
+    ]

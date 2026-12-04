@@ -60,7 +60,7 @@ class AIBuddyApprovalAuditService:
         expires_seconds: int | None,
     ) -> None:
         """
-        在发出审批前持久化请求，原始参数仅保存可核对摘要
+        在发出审批前持久化请求，工具参数仅保存可核对摘要
 
         :param user_id: 用户 ID
         :param conversation_id: 对话 ID
@@ -134,7 +134,7 @@ class AIBuddyApprovalAuditService:
         :param run_id: 发起运行 ID
         :param tool_call_id: 工具调用 ID
         :param tool_name: 工具名称
-        :param arguments: 原始工具参数
+        :param arguments: 校验后的工具参数
         :param approved: 恢复时已获批准
         :return:
         """

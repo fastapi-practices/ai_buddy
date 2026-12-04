@@ -8,7 +8,6 @@ from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allow
 from backend.plugin.ai_buddy.agent.capabilities.runtime_hooks import resolve_work_tool_policy
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType, AIBuddyToolPolicy
-from backend.plugin.ai_buddy.security.jev import is_jev_tool_risk, jev_enabled
 from backend.plugin.ai_buddy.security.tool_policy import is_mcp_tool
 
 _CODE_MODE_TOOLS: tuple[str, ...] = (
@@ -40,7 +39,6 @@ def build_sandbox_capabilities(ctx: CapabilityContext) -> Sequence[CapabilityRes
         return ()
     policies = dict(ctx.forwarded_props.tool_policies or {})
     mcp_approve_writes = ctx.forwarded_props.mcp_approve_writes
-    has_jev = jev_enabled()
 
     def sandbox_tool(run_ctx: RunContext[ChatAgentDeps], tool_def: ToolDefinition) -> bool:
         """
@@ -51,12 +49,10 @@ def build_sandbox_capabilities(ctx: CapabilityContext) -> Sequence[CapabilityRes
         :return:
         """
         del run_ctx
-        if tool_def.name not in _CODE_MODE_TOOLS or tool_def.kind != 'function':
+        if tool_def.name not in _CODE_MODE_TOOLS or tool_def.kind != 'function' or is_mcp_tool(tool_def):
             return False
         policy = resolve_work_tool_policy(tool_def=tool_def, policies=policies, mcp_approve_writes=mcp_approve_writes)
-        if policy != AIBuddyToolPolicy.allow:
-            return False
-        return not (has_jev and (is_jev_tool_risk(tool_def.name) or is_mcp_tool(tool_def)))
+        return policy == AIBuddyToolPolicy.allow
 
     return (
         CapabilityResult(

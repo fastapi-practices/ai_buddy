@@ -32,6 +32,7 @@ class AIBuddyChatThinkingParam(AIBuddyChatSchemaBase):
     """聊天模型思考参数"""
 
     thinking: AIBuddyChatThinkingType | None = Field(None, description='模型思考模式')
+    thinking_summary: bool | None = Field(None, description='是否请求可读的思考摘要，空值沿用供应商默认行为')
 
 
 class AIBuddyChatWorkspaceRefParam(AIBuddyChatSchemaBase):

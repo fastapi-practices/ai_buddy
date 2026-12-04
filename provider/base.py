@@ -25,6 +25,7 @@ COMMON_MODEL_SETTING_FIELDS: frozenset[str] = frozenset({
     'frequency_penalty',
     'logit_bias',
     'stop_sequences',
+    'thinking_summary',
 })
 
 

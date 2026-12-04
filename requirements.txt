@@ -1,20 +1,20 @@
-pydantic-ai-slim[openai,google,anthropic,xai,openrouter,mcp,retries,tavily,duckduckgo,ag-ui,exa,web-fetch,typesafe]==2.68.0
+pydantic-ai-slim[openai,google,anthropic,xai,openrouter,mcp,retries,tavily,duckduckgo,ag-ui,exa,web-fetch]==2.78.0
 # ag-ui extra 不限制协议版本上限，需显式固定到移除 THINKING_* 事件的 1.0
 ag-ui-protocol==1.0.0
 # Harness 已合仓到 pydantic-ai，仍独立发布并保留 pydantic_ai_harness 导入路径；PostgresMemoryStore 也由它提供
-pydantic-ai-harness[codemode,repair-tool-arguments]==0.68.0
-agent-client-protocol==1.0.0
-jsonpatch==1.47
+pydantic-ai-harness[codemode,coder,opensandbox,repair-tool-arguments]==0.78.0
+agent-client-protocol==1.1.0
+jsonpatch==1.48
 jsonschema==4.26.0
-# xai-sdk 1.21 仍声明 packaging<26，protobuf 上限已放宽到 <8
-packaging>=25.0
+# xai-sdk 1.21.0 要求 packaging>=25,<26
+packaging==25.0
 # 固定稳定版，避免 --prerelease=allow 安装 7.37.0rc1
 protobuf==7.36.2
 qdrant-client==1.20.0
-opensandbox==1.2.1
-lark-oapi==1.7.5
-octop-gateway==1.0.3
-pypdf==7.1.0
+opensandbox==1.3.0
+lark-oapi==1.9.0
+octop-gateway==1.0.6
+pypdf==7.2.0
 pypdfium2==5.15.2
 # fastembed 0.9.1 要求 pillow<14、huggingface-hub<2、loguru<0.8
 pillow==13.0.0

@@ -6,10 +6,12 @@ from typing import TYPE_CHECKING, Any
 
 import anyio
 
+from ag_ui.core import ActivitySnapshotEvent
 from opensandbox.exceptions import SandboxException
 from pydantic_ai import (
     Agent,
     CapabilityEvent,
+    Conversation,
     FunctionToolCallEvent,
     FunctionToolResultEvent,
     InstructionPart,
@@ -17,9 +19,9 @@ from pydantic_ai import (
     PartEndEvent,
     PartStartEvent,
     Tool,
-    capture_run_messages,
+    capture_run_conversation,
 )
-from pydantic_ai.capabilities import Caching, Thinking
+from pydantic_ai.capabilities import Caching, Hooks, Thinking
 from pydantic_ai.messages import (
     TextPart,
     TextPartDelta,
@@ -27,24 +29,31 @@ from pydantic_ai.messages import (
     ThinkingPartDelta,
     repair_messages,
 )
-from pydantic_ai.workspaces import WorkspaceError
+from pydantic_ai.workspaces import AuthorityWorkspace, Workspace, WorkspaceError
 from pydantic_ai_harness import Coder, RepoContext
+from pydantic_ai_harness.file_system import EDIT_FILE_KIND, WRITE_FILE_KIND
 from pydantic_ai_harness.repair_tool_arguments import RepairToolArguments
+from pydantic_ai_harness.require_verification import CompletionUnverifiedEvent
 from pydantic_core import SchemaValidator, core_schema
 
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.core.conf import settings
 from backend.plugin.ai_buddy.agent.coding.attachments import coding_user_content
+from backend.plugin.ai_buddy.agent.coding.authority import authority_path_mapping
 from backend.plugin.ai_buddy.agent.coding.prompts import build_agent_system_prompt
 from backend.plugin.ai_buddy.agent.coding.protocol.acp.models import build_acp_config
 from backend.plugin.ai_buddy.agent.coding.protocol.acp.service import ACPService
 from backend.plugin.ai_buddy.agent.coding.protocol.acp.tool import build_acp_runner_tool
-from backend.plugin.ai_buddy.agent.coding.protocol.pydantic_ai.capabilities import build_coding_capabilities
+from backend.plugin.ai_buddy.agent.coding.protocol.pydantic_ai.capabilities import (
+    CodingVerification,
+    build_coding_capabilities,
+)
 from backend.plugin.ai_buddy.agent.coding.protocol.pydantic_ai.context import compact_coding_history
 from backend.plugin.ai_buddy.agent.coding.workspace import CodingWorkspace
 from backend.plugin.ai_buddy.agent.work.ag_ui import BuddyAGUIEventStream
 from backend.plugin.ai_buddy.agent.work.model_settings import build_model_settings
+from backend.plugin.ai_buddy.agent.work.persistence import extract_assistant_messages
 from backend.plugin.ai_buddy.dataclasses import AgentMessage, AgentToolCall, AgentUsage, ChatAgentDeps, CodingHostSpec
 from backend.plugin.ai_buddy.enums import (
     AIBuddyExecutionBackend,
@@ -54,7 +63,6 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyToolPolicy,
 )
 from backend.plugin.ai_buddy.provider.registry import get_provider_adapter
-from backend.plugin.ai_buddy.security.jev import build_jev_capabilities
 from backend.plugin.ai_buddy.security.tool_policy import resolve_tool_policy_with_dependencies
 from backend.plugin.ai_buddy.security.tool_schema import build_tool_args_validator
 from backend.plugin.ai_buddy.utils.citation import text_part_citations
@@ -225,7 +233,13 @@ class PydanticAICodingSession:
                 wait_approval=wait_approval,
             )
             workspace = (
-                CodingWorkspace(self.run_context.sandbox, conversation_id=self.run_context.conversation_id)
+                AuthorityWorkspace(
+                    Workspace(
+                        CodingWorkspace(self.run_context.sandbox, conversation_id=self.run_context.conversation_id)
+                    ),
+                    authority='user',
+                    path_authority=authority_path_mapping(),
+                )
                 if self.run_context.sandbox is not None
                 else None
             )
@@ -235,6 +249,25 @@ class PydanticAICodingSession:
                 and self.run_context.sandbox.execution_backend == AIBuddyExecutionBackend.sandbox
                 and not self.run_context.acp_runner_enabled
             )
+            verification_events = Hooks(id='coding-verification-events')
+
+            @verification_events.on.event(CompletionUnverifiedEvent)
+            async def publish_unverified(ctx: RunContext[ChatAgentDeps], event: CompletionUnverifiedEvent) -> None:
+                """
+                通过现有 AG-UI 活动发布未通过验证状态
+
+                :param ctx: 运行上下文
+                :param event: 验证事件
+                :return:
+                """
+                del ctx, event
+                activity = ActivitySnapshotEvent(
+                    message_id=f'{self.run_context.run_id}:verification',
+                    activity_type='coding_verification',
+                    content={'status': 'unverified'},
+                )
+                await emit('ag_ui', activity.model_dump(mode='json', by_alias=True, exclude_none=True))
+
             agent: Agent[ChatAgentDeps, str] = Agent(
                 model,
                 name='buddy_coding',
@@ -268,8 +301,8 @@ class PydanticAICodingSession:
                         else [Thinking(False if self._spec.thinking == 'off' else self._spec.thinking)]
                     ),
                     *([] if uses_coder else [RepairToolArguments()]),
-                    *build_jev_capabilities(allow_ask=False),
                     *resource_capabilities,
+                    *([CodingVerification(max_attempts=0), verification_events] if workspace is not None else []),
                     *([Coder(repo_context=True, sub_agents=False, caching=False)] if uses_coder else []),
                     *([RepoContext()] if workspace is not None and not uses_coder else []),
                 ],
@@ -334,7 +367,8 @@ class PydanticAICodingSession:
                 keep_messages=self._spec.compaction_keep_messages,
                 max_messages=self._spec.compaction_max_messages,
             )
-            with capture_run_messages() as captured:
+            conversation = Conversation(messages=history, conversation_id=self.run_context.conversation_id)
+            with capture_run_conversation() as captured:
                 try:
                     result = await agent.run(
                         coding_user_content(self._spec.user_content, can_import=self.run_context.sandbox is not None)
@@ -343,28 +377,35 @@ class PydanticAICodingSession:
                             user_id=self.run_context.user_id,
                             conversation_id=self.run_context.conversation_id,
                         ),
-                        message_history=history,
+                        conversation=conversation,
                         event_stream_handler=events,
                         timeout=resolve_run_timeout(
                             self._spec.forwarded_props.run_timeout if self._spec.forwarded_props else None
                         ),
-                        conversation_id=self.run_context.conversation_id,
                         run_id=self.run_context.run_id,
                         workspace=workspace,
                     )
                 except BaseException:
                     # 用户消息已单独保存，保留工具副作用及中断状态供后续轮次读取
-                    partial = captured[len(history) + 1 :]
-                    if partial:
-                        with anyio.CancelScope(shield=True):
-                            await persist_message(
-                                AgentMessage(role=AIBuddyMessageRole.assistant, model_messages=repair_messages(partial))
-                            )
+                    interrupted = captured.conversation
+                    if interrupted is not None:
+                        partial = extract_assistant_messages([
+                            message for message in interrupted.messages if message.run_id == self.run_context.run_id
+                        ])
+                        if partial:
+                            with anyio.CancelScope(shield=True):
+                                await persist_message(
+                                    AgentMessage(
+                                        role=AIBuddyMessageRole.assistant, model_messages=repair_messages(partial)
+                                    )
+                                )
                     raise
             text = str(result.output or '')
             await persist_message(
                 AgentMessage(
-                    role=AIBuddyMessageRole.assistant, content=text or None, model_messages=result.new_messages()[1:]
+                    role=AIBuddyMessageRole.assistant,
+                    content=text or None,
+                    model_messages=extract_assistant_messages(result.new_messages()),
                 )
             )
             usage = result.usage
@@ -468,5 +509,8 @@ def _bound_tool(
         metadata['read_only'] = True
     if item.spec.is_mcp:
         metadata['ai_buddy_source'] = 'mcp'
+    if item.spec.name == 'run_tests':
+        metadata.update(code_arg_language='shell', code_arg_name='command')
+    tool.tool_kind = {'write_file': WRITE_FILE_KIND.id, 'edit_file': EDIT_FILE_KIND.id}.get(item.spec.name)
     tool.metadata = metadata or None
     return tool

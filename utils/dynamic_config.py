@@ -43,33 +43,6 @@ def _positive_int(value: str) -> int:
     return max(1, _non_negative_int(value))
 
 
-def _jev_model(value: str) -> str:
-    """
-    将配置值转为 Jev 模型 ID
-
-    :param value: 配置原文
-    :return:
-    """
-    return (value or '').strip() or 'jev-latest'
-
-
-def _unit_interval(value: str) -> float:
-    """
-    将配置值转为 0 到 1 的概率阈值
-
-    :param value: 配置原文
-    :return:
-    """
-    text = (value or '').strip()
-    if not text:
-        return 0.75
-    try:
-        number = float(text)
-    except ValueError:
-        return 0.75
-    return min(1.0, max(0.0, number))
-
-
 def _document_extract_backend(value: str) -> str:
     """
     将配置值转为文档抽取后端
@@ -131,7 +104,6 @@ _AI_CONFIG_MAPPING: dict[str, Callable[[str], object]] = {
     'AI_BUDDY_EXA_API_KEY': str,
     'AI_BUDDY_KEENABLE_API_KEY': str,
     'AI_BUDDY_TAVILY_API_KEY': str,
-    'AI_BUDDY_TYPESAFE_API_KEY': str,
     'AI_BUDDY_HTTP_MAX_RETRIES': _non_negative_int,
     'AI_BUDDY_MCP_MAX_RETRIES': _non_negative_int,
     'AI_BUDDY_COMPACTION_KEEP_MESSAGES': _positive_int,
@@ -162,8 +134,6 @@ _AI_CONFIG_MAPPING: dict[str, Callable[[str], object]] = {
     'AI_BUDDY_RAG_CHUNK_CHARS': _positive_int,
     'AI_BUDDY_RAG_CHUNK_OVERLAP': _non_negative_int,
     'AI_BUDDY_RAG_TOP_K': _positive_int,
-    'AI_BUDDY_JEV_MODEL': _jev_model,
-    'AI_BUDDY_JEV_INPUT_THRESHOLD': _unit_interval,
     'AI_BUDDY_AGENT_FALLBACK_MODELS': str,
     'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED': str_to_bool,
     'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX': _positive_int,
@@ -208,7 +178,6 @@ async def get_ai_buddy_config_snapshot(db: AsyncSession) -> tuple[StatusType, di
         'AI_BUDDY_EXA_API_KEY': settings.AI_BUDDY_EXA_API_KEY,
         'AI_BUDDY_KEENABLE_API_KEY': settings.AI_BUDDY_KEENABLE_API_KEY,
         'AI_BUDDY_TAVILY_API_KEY': settings.AI_BUDDY_TAVILY_API_KEY,
-        'AI_BUDDY_TYPESAFE_API_KEY': settings.AI_BUDDY_TYPESAFE_API_KEY,
     }
     if not await check_plugin_installed_async('config'):
         return StatusType.enable, values

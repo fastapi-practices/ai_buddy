@@ -16,7 +16,6 @@ from backend.common.exception import errors
 from backend.plugin.ai_buddy.enums import AIBuddyProviderType
 from backend.plugin.ai_buddy.provider.seedream import is_seedream_model
 from backend.plugin.ai_buddy.schema.image import AIBuddyImageForwardedPropsParam
-from backend.plugin.ai_buddy.security.jev import jev_enabled, jev_input_ok
 
 _GOOGLE_IMAGE_SIZES: frozenset[str] = frozenset({'512', '1K', '2K', '4K'})
 _XAI_RESOLUTION_BY_SIZE: dict[str, str] = {'1K': '1k', '2K': '2k'}
@@ -259,11 +258,6 @@ class DirectImageGenerationModel(Model):
         :return:
         """
         prompt, references = extract_image_prompt_and_references(messages)
-        if jev_enabled():
-            verdict = await jev_input_ok(prompt)
-            if verdict.action == 'block':
-                raise errors.RequestError(msg=verdict.message or '请求被安全策略拒绝')
-
         result = await self._generator.generate(prompt, images=references or None)
 
         usage = result.usage
