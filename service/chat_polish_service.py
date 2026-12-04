@@ -6,16 +6,22 @@ from backend.common.context import ctx
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.database.db import async_db_session
-from backend.plugin.ai_buddy.dataclasses import AIBuddyInvocationContext
+from backend.plugin.ai_buddy.agent.capabilities.single_turn import assemble_single_turn_capabilities
+from backend.plugin.ai_buddy.dataclasses import AIBuddyInvocationContext, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
     AIBuddyChatGenerationType,
     AIBuddyModelKind,
     AIBuddyProviderType,
+    AIBuddyUsageSource,
 )
 from backend.plugin.ai_buddy.policy.registry import validate_ai_buddy_invocation
 from backend.plugin.ai_buddy.provider.registry import get_provider_adapter
-from backend.plugin.ai_buddy.schema.chat import AIBuddyChatPolishParam, GetAIBuddyChatPolishDetail
+from backend.plugin.ai_buddy.schema.chat import (
+    AIBuddyChatForwardedPropsParam,
+    AIBuddyChatPolishParam,
+    GetAIBuddyChatPolishDetail,
+)
 from backend.plugin.ai_buddy.service.default_model_service import ai_buddy_default_model_service
 from backend.plugin.ai_buddy.service.model_service import ai_buddy_model_service
 from backend.plugin.ai_buddy.utils.http_client import build_retry_http_client
@@ -101,9 +107,31 @@ class AIBuddyChatPolishService:
                 base_url=api_host,
                 http_client=http_client,
             )
-            agent: Agent[None, str] = Agent(llm, instructions=_POLISH_SYSTEM_PROMPT, output_type=str)
+            async with async_db_session() as db:
+                capabilities = await assemble_single_turn_capabilities(
+                    db=db,
+                    adapter=adapter,
+                    model=llm,
+                    forwarded_props=AIBuddyChatForwardedPropsParam(
+                        provider_id=invocation_context.provider_id,
+                        model_id=model_id,
+                        agent_mode=AIBuddyAgentMode.work,
+                    ),
+                    invocation=invocation_context,
+                    usage_source=AIBuddyUsageSource.prompt_polish,
+                )
+            agent = Agent(
+                llm,
+                deps_type=ChatAgentDeps,
+                instructions=_POLISH_SYSTEM_PROMPT,
+                output_type=str,
+                capabilities=capabilities,
+            )
             result = await asyncio.wait_for(
-                agent.run(f'Rewrite the following draft prompt. Do not answer it.\n\n---\n{draft}\n---'),
+                agent.run(
+                    f'Rewrite the following draft prompt. Do not answer it.\n\n---\n{draft}\n---',
+                    deps=ChatAgentDeps(user_id=user_id),
+                ),
                 timeout=_POLISH_TIMEOUT_SECONDS,
             )
         except TimeoutError:

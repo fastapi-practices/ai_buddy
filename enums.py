@@ -243,6 +243,14 @@ class AIBuddyPermissionMode(StrEnum):
     full = 'full'
 
 
+class AIBuddyUsageSource(StrEnum):
+    """模型用量来源"""
+
+    message = 'message'
+    prompt_polish = 'prompt_polish'
+    vision_ocr = 'vision_ocr'
+
+
 class AIBuddyOrigin(StrEnum):
     """对话与消息来源"""
 

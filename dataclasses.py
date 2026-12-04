@@ -18,6 +18,7 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyPermissionMode,
     AIBuddyProviderType,
     AIBuddyToolPolicy,
+    AIBuddyUsageSource,
 )
 
 if TYPE_CHECKING:
@@ -282,6 +283,7 @@ class CapabilityContext:
     context_window: int | None = None
     catalog_capabilities: frozenset[AIBuddyModelCapability] = frozenset()
     origin: AIBuddyOrigin = AIBuddyOrigin.web
+    usage_source: AIBuddyUsageSource | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ from backend.common.log import log
 from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.capabilities.capability_pipeline import assemble_capabilities
+from backend.plugin.ai_buddy.agent.capabilities.single_turn import assemble_single_turn_capabilities
 from backend.plugin.ai_buddy.agent.model_fallback import build_fallback_models
 from backend.plugin.ai_buddy.agent.work.generation.image_direct import (
     DirectImageGenerationModel,
@@ -176,11 +177,19 @@ class AgentSession:
                     forwarded_props=forwarded_props,
                 )
             )
+            capabilities = await assemble_single_turn_capabilities(
+                db=db,
+                adapter=self.adapter,
+                model=self.model,
+                forwarded_props=forwarded_props,
+                invocation=self.invocation_context,
+            )
             return Agent(
                 name='fba-image',
                 deps_type=ChatAgentDeps,
                 model=self.model,
                 output_type=generation_handler.get_output_type(),
+                capabilities=capabilities,
             )
         profile = self.model.profile
         catalog_capabilities = catalog_capabilities or frozenset()

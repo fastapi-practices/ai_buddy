@@ -16,22 +16,26 @@ from backend.common.log import log
 from backend.common.pagination import paging_data
 from backend.core.conf import settings
 from backend.database.db import async_db_session
+from backend.plugin.ai_buddy.agent.capabilities.single_turn import assemble_single_turn_capabilities
 from backend.plugin.ai_buddy.crud.crud_knowledge import ai_buddy_knowledge_dao, knowledge_visibility_context
 from backend.plugin.ai_buddy.crud.crud_knowledge_base import ai_buddy_knowledge_base_dao
 from backend.plugin.ai_buddy.crud.crud_model import ai_buddy_model_dao
 from backend.plugin.ai_buddy.crud.crud_provider import ai_buddy_provider_dao
-from backend.plugin.ai_buddy.dataclasses import KnowledgeHit, KnowledgeSegment
+from backend.plugin.ai_buddy.dataclasses import AIBuddyInvocationContext, ChatAgentDeps, KnowledgeHit, KnowledgeSegment
 from backend.plugin.ai_buddy.enums import (
+    AIBuddyChatGenerationType,
     AIBuddyModelKind,
     AIBuddyModelModality,
     AIBuddyObjectKind,
     AIBuddyOcrBackend,
     AIBuddyProviderType,
+    AIBuddyUsageSource,
 )
 from backend.plugin.ai_buddy.model import AIBuddyKnowledge
 from backend.plugin.ai_buddy.provider.base import normalize_provider_api_host
 from backend.plugin.ai_buddy.provider.openai import embed_openai_documents
 from backend.plugin.ai_buddy.provider.registry import get_provider_adapter
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.schema.knowledge import CreateAIBuddyKnowledgeParam
 from backend.plugin.ai_buddy.service.default_model_service import ai_buddy_default_model_service
 from backend.plugin.ai_buddy.service.object_service import ai_buddy_object_service
@@ -538,10 +542,31 @@ class AIBuddyKnowledgeService:
                             base_url=provider.api_host,
                             http_client=http_client,
                         )
-                        agent: Agent[None, str] = Agent(
+                        capabilities = await assemble_single_turn_capabilities(
+                            db=db,
+                            adapter=adapter,
+                            model=vision_model,
+                            forwarded_props=AIBuddyChatForwardedPropsParam(
+                                provider_id=provider.id, model_id=model.model_id
+                            ),
+                            invocation=AIBuddyInvocationContext(
+                                provider_id=provider.id,
+                                provider_type=AIBuddyProviderType(provider.type),
+                                provider_name=provider.name,
+                                model_pk=model.id,
+                                model_id=model.model_id,
+                                user_id=user_id,
+                                is_superuser=is_superuser,
+                                generation_type=AIBuddyChatGenerationType.text,
+                            ),
+                            usage_source=AIBuddyUsageSource.vision_ocr,
+                        )
+                        agent = Agent(
                             vision_model,
+                            deps_type=ChatAgentDeps,
                             instructions='提取图片中的全部文字，只返回文字本身，不要解释、翻译或添加说明',
                             output_type=str,
+                            capabilities=capabilities,
                         )
                         remaining = max(0.0, ocr_deadline - loop.time())
                         if remaining <= 0:
@@ -552,14 +577,17 @@ class AIBuddyKnowledgeService:
                                 if not item.image:
                                     texts.append('')
                                     continue
-                                result = await agent.run([
-                                    '请提取文字',
-                                    BinaryContent(data=item.image, media_type=item.media_type or 'image/png'),
-                                ])
+                                result = await agent.run(
+                                    [
+                                        '请提取文字',
+                                        BinaryContent(data=item.image, media_type=item.media_type or 'image/png'),
+                                    ],
+                                    deps=ChatAgentDeps(user_id=user_id),
+                                )
                                 texts.append(str(result.output or '').strip())
                     except TimeoutError as exc:
                         raise errors.RequestError(msg='OCR 处理超时') from exc
-                    except errors.RequestError:
+                    except errors.BaseExceptionError:
                         raise
                     except Exception as exc:
                         raise errors.RequestError(msg='视觉 OCR 失败，请检查默认对话模型') from exc
