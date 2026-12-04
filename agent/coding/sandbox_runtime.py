@@ -1,11 +1,11 @@
-from datetime import timedelta
+import anyio
 
-from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from opensandbox.exceptions import SandboxApiException, SandboxException
 from opensandbox.manager import SandboxManager
-from opensandbox.models.filesystem import WriteEntry
 from opensandbox.models.sandboxes import NetworkPolicy
+from pydantic_ai.workspaces import WorkspaceError, WorkspaceRef, WorkspaceUnavailableError
+from pydantic_ai_harness.opensandbox_sandbox import OpenSandbox, OpenSandboxBackend
 
 from backend.common.exception import errors
 from backend.common.log import log
@@ -67,17 +67,36 @@ async def _attach_opensandbox(
     manager = await SandboxManager.create(connection_config=config)
     try:
         info = await manager.get_sandbox_info(record.sandbox_ref)
+        state = info.status.state.lower()
+        if state in {'stopping', 'deleting', 'terminated', 'failed'}:
+            return None
+        if state == 'paused':
+            await manager.resume_sandbox(record.sandbox_ref)
     except SandboxApiException as exc:
         if exc.status_code == 404:
             return None
         raise
     finally:
         await manager.close()
-    connect = Sandbox.resume if info.status.state.lower() == 'paused' else Sandbox.connect
-    client = await connect(record.sandbox_ref, connection_config=config)
-    await client.renew(timedelta(minutes=settings.AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES))
+    workspace = OpenSandbox(
+        connection=config,
+        working_dir=WORKSPACE_ROOT,
+        sandbox_timeout=settings.AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES * 60,
+    ).backend(WorkspaceRef(provider='opensandbox', id=record.sandbox_ref))
+    try:
+        client = await workspace.get_sandbox()
+    except BaseException as exc:
+        await workspace.aclose()
+        cause = exc.__cause__
+        if (
+            isinstance(exc, WorkspaceUnavailableError)
+            and isinstance(cause, SandboxApiException)
+            and cause.status_code == 404
+        ):
+            return None
+        raise
     return OpenSandboxWorkspace(
-        client, conversation_id=conversation_id, user_id=user_id, permission_mode=permission_mode
+        client, workspace=workspace, conversation_id=conversation_id, user_id=user_id, permission_mode=permission_mode
     )
 
 
@@ -92,44 +111,41 @@ async def _create_opensandbox(
     :param permission_mode: 权限模式
     :return:
     """
-    client = await Sandbox.create(
-        settings.AI_BUDDY_AGENT_SANDBOX_IMAGE,
-        timeout=timedelta(minutes=settings.AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES),
+    workspace = OpenSandboxBackend(
+        image=settings.AI_BUDDY_AGENT_SANDBOX_IMAGE,
+        working_dir=WORKSPACE_ROOT,
+        sandbox_timeout=settings.AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES * 60,
         resource={'cpu': settings.AI_BUDDY_AGENT_SANDBOX_CPU, 'memory': settings.AI_BUDDY_AGENT_SANDBOX_MEMORY},
         network_policy=None
         if permission_mode == AIBuddyPermissionMode.full
         else NetworkPolicy(default_action='deny', egress=[]),
-        connection_config=_connection_config(),
+        connection=_connection_config(),
     )
     try:
-        await client.files.create_directories([WriteEntry(path=WORKSPACE_ROOT, mode=755)])
+        client = await workspace.get_sandbox()
     except BaseException:
-        await client.close()
+        with anyio.CancelScope(shield=True):
+            await workspace.aclose()
+            if workspace.ref is not None:
+                await _destroy(workspace.ref.id)
         raise
     sandbox = OpenSandboxWorkspace(
-        client, conversation_id=conversation_id, user_id=user_id, permission_mode=permission_mode
+        client, workspace=workspace, conversation_id=conversation_id, user_id=user_id, permission_mode=permission_mode
     )
     return sandbox, client.id
 
 
-async def _destroy(record: AIBuddySandboxWorkspace) -> None:
+async def _destroy(sandbox_ref: str) -> None:
     """
     销毁登记对应的 OpenSandbox 实例，已经不存在视为成功，其他失败只记录警告，避免阻断重建和删除
 
-    :param record: 沙箱登记
+    :param sandbox_ref: 沙箱实例 ID
     :return:
     """
     try:
-        manager = await SandboxManager.create(connection_config=_connection_config())
-        try:
-            await manager.kill_sandbox(record.sandbox_ref)
-        finally:
-            await manager.close()
-    except SandboxApiException as exc:
-        if exc.status_code != 404:
-            log.warning(f'销毁沙箱失败 ref={record.sandbox_ref}: {exc!r}')
-    except (SandboxException, errors.BaseExceptionError) as exc:
-        log.warning(f'销毁沙箱失败 ref={record.sandbox_ref}: {exc!r}')
+        await OpenSandbox(connection=_connection_config()).destroy(WorkspaceRef(provider='opensandbox', id=sandbox_ref))
+    except (SandboxException, WorkspaceError, errors.BaseExceptionError) as exc:
+        log.warning(f'销毁沙箱失败 ref={sandbox_ref}: {exc!r}')
 
 
 async def open_sandbox(
@@ -173,20 +189,28 @@ async def open_sandbox(
                 record, conversation_id=conversation_id, user_id=user_id, permission_mode=permission_mode
             )
         if sandbox is None:
-            await _destroy(record)
+            await _destroy(record.sandbox_ref)
     if sandbox is None:
         sandbox, ref = await _create_opensandbox(
             conversation_id=conversation_id, user_id=user_id, permission_mode=permission_mode
         )
-        async with async_db_session.begin() as db:
-            await ai_buddy_sandbox_workspace_dao.save(
-                db,
-                await ai_buddy_sandbox_workspace_dao.get(db, user_id, conversation_id),
-                user_id=user_id,
-                conversation_id=conversation_id,
-                sandbox_ref=ref,
-                permission_mode=permission_mode.value,
-            )
+        try:
+            async with async_db_session.begin() as db:
+                await ai_buddy_sandbox_workspace_dao.save(
+                    db,
+                    await ai_buddy_sandbox_workspace_dao.get(db, user_id, conversation_id),
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    sandbox_ref=ref,
+                    permission_mode=permission_mode.value,
+                )
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                try:
+                    await sandbox.stop()
+                finally:
+                    await _destroy(ref)
+            raise
     return sandbox
 
 
@@ -204,7 +228,7 @@ async def destroy_conversation_sandbox(*, user_id: int, conversation_id: str) ->
     async with async_db_session.begin() as db:
         record = await ai_buddy_sandbox_workspace_dao.get(db, user_id, conversation_id)
         if record is not None:
-            await _destroy(record)
+            await _destroy(record.sandbox_ref)
             await ai_buddy_sandbox_workspace_dao.delete(db, record)
 
 

@@ -91,7 +91,8 @@ async def _bash_task_output(ctx: AgentRunContext, arguments: dict[str, Any]) -> 
     task = await ctx.sandbox.get_background_task(task_id=_string(arguments, 'task_id'), cursor=arguments.get('cursor'))
     state = '运行中' if task.running else f'已结束，退出码 {task.exit_code if task.exit_code is not None else -1}'
     error = f'\n错误：{task.error}' if task.error else ''
-    return f'状态：{state}{error}\n下次游标：{task.cursor}\n{task.logs}'.rstrip()
+    truncation = '\n本次日志超过 512 KiB，只保留尾部' if task.truncated else ''
+    return f'状态：{state}{error}{truncation}\n下次游标：{task.cursor}\n{task.logs}'.rstrip()
 
 
 async def _bash_task_stop(ctx: AgentRunContext, arguments: dict[str, Any]) -> str:

@@ -85,5 +85,6 @@ class AIBuddyBackgroundTaskDetail(SchemaBase):
     error: str | None = Field(description='任务失败原因')
     started_at: datetime | None = Field(description='任务开始时间')
     finished_at: datetime | None = Field(description='任务结束时间')
-    logs: str = Field(description='自上次游标以来的新输出')
-    cursor: int | None = Field(description='下次增量读取使用的游标')
+    logs: str = Field(description='本次读取并保留的输出')
+    cursor: int | None = Field(description='包含已裁剪字节在内的下次读取游标')
+    truncated: bool = Field(default=False, description='本次读取的日志是否只保留尾部')

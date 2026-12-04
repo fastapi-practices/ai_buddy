@@ -42,6 +42,7 @@ from backend.plugin.ai_buddy.schema.execution import AIBuddyExecutionFileEntry
 if TYPE_CHECKING:
     from opensandbox import Sandbox
     from pydantic_ai.messages import Authority
+    from pydantic_ai_harness.opensandbox_sandbox import OpenSandboxBackend
 
     from backend.plugin.ai_buddy.agent.coding.execution_bridge import ExecutionBridge
 
@@ -559,6 +560,7 @@ class OpenSandboxWorkspace:
         self,
         client: Sandbox,
         *,
+        workspace: OpenSandboxBackend,
         conversation_id: str,
         user_id: int | None = None,
         permission_mode: AIBuddyPermissionMode = AIBuddyPermissionMode.ask,
@@ -567,12 +569,14 @@ class OpenSandboxWorkspace:
         绑定远程沙箱及端口查询客户端
 
         :param client: 客户端
+        :param workspace: 管理连接生命周期的 SDK 工作区
         :param conversation_id: 对话 ID
         :param user_id: 用户 ID
         :param permission_mode: 权限模式
         :return:
         """
         self._client = client
+        self._workspace = workspace
         self._conversation_id = conversation_id
         self.execution_backend = AIBuddyExecutionBackend.sandbox
         self.cwd = WORKSPACE_ROOT
@@ -585,7 +589,7 @@ class OpenSandboxWorkspace:
         """关闭本进程的连接，沙箱实例保留供下一轮接回，销毁见 destroy_conversation_sandbox"""
         if self._stopped:
             return
-        await self._client.close()
+        await self._workspace.aclose()
         self._stopped = True
         if LIVE_SANDBOXES.get(self._conversation_id) is self:
             LIVE_SANDBOXES.pop(self._conversation_id, None)
@@ -914,6 +918,7 @@ class OpenSandboxWorkspace:
             logs = await self._client.commands.get_background_command_logs(task_id, cursor)
         except SandboxConnectionException as exc:
             raise errors.RequestError(msg='后台命令任务不存在或沙箱不可用') from exc
+        log_bytes = logs.content.encode()
         return AIBuddyBackgroundTaskDetail(
             task_id=task_id,
             running=bool(status.running),
@@ -921,8 +926,9 @@ class OpenSandboxWorkspace:
             error=status.error,
             started_at=status.started_at,
             finished_at=status.finished_at,
-            logs=logs.content[-COMMAND_OUTPUT_MAX_BYTES:],
+            logs=log_bytes[-COMMAND_OUTPUT_MAX_BYTES:].decode(errors='ignore'),
             cursor=logs.cursor,
+            truncated=len(log_bytes) > COMMAND_OUTPUT_MAX_BYTES,
         )
 
     async def stop_background(self, *, task_id: str) -> None:
