@@ -22,6 +22,8 @@ from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allow
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
 
+# 限制摘要请求中的旧工具结果长度，避免长日志挤占上下文
+_SUMMARY_TOOL_RETURN_MAX_CHARS = 500
 # 历史低于该估算 token 数时拒绝模型的压缩请求，避免为收益很小的压缩多发一次摘要调用
 _COMPACT_ON_REQUEST_MIN_TOKENS = 20_000
 _COMPACT_ON_REQUEST_MAX_PER_RUN = 2
@@ -169,7 +171,11 @@ def build_compaction_capability(ctx: CapabilityContext) -> CapabilityResult:
             max_messages=max_messages,
             keep_messages=keep_messages,
         ),
-        SummarizingCompaction(model=ctx.model, max_tokens=1, keep_messages=keep_messages),
+        SummarizingCompaction(
+            max_tokens=1,
+            keep_messages=keep_messages,
+            tool_return_max_chars=_SUMMARY_TOOL_RETURN_MAX_CHARS,
+        ),
     ]
     return CapabilityResult(
         capability=ObservableTieredCompaction(
@@ -204,7 +210,11 @@ def build_compact_on_request_capability(ctx: CapabilityContext) -> CapabilityRes
         capability=ObservableCompactOnRequest(
             FallbackCompaction(
                 fallback_chain=[
-                    SummarizingCompaction(model=ctx.model, max_tokens=1, keep_messages=keep_messages),
+                    SummarizingCompaction(
+                        max_tokens=1,
+                        keep_messages=keep_messages,
+                        tool_return_max_chars=_SUMMARY_TOOL_RETURN_MAX_CHARS,
+                    ),
                     SlidingWindowCompaction(max_messages=keep_messages, keep_messages=keep_messages),
                 ],
             ),

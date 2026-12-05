@@ -2,6 +2,7 @@ from typing import Any
 
 from pydantic_ai.exceptions import (
     AgentRunError,
+    IncompleteToolCall,
     ModelAuthenticationError,
     ModelConnectionError,
     ModelContextWindowExceededError,
@@ -14,6 +15,7 @@ from pydantic_ai.exceptions import (
     ModelServerError,
     ModelTimeoutError,
     ModelUnavailableError,
+    OutputTokenLimitExceeded,
     RunTimedOut,
 )
 
@@ -91,6 +93,13 @@ def build_run_error_payload(
             (ModelRateLimitError, 'model_rate_limit', '模型请求频率受限，请稍后重试', True),
             (ModelQuotaExceededError, 'model_quota_exceeded', '模型供应商额度不足，请检查余额或配额', False),
             (ModelContextWindowExceededError, 'model_context_exceeded', '模型上下文超限，请压缩历史或更换模型', False),
+            (
+                IncompleteToolCall,
+                'incomplete_tool_call',
+                '模型输出达到上限，工具调用未完成，请提高最大输出 token 数后重试',
+                False,
+            ),
+            (OutputTokenLimitExceeded, 'model_output_limit', '模型输出达到上限，请提高最大输出 token 数后重试', False),
             (ModelAuthenticationError, 'model_auth_failed', '模型供应商认证失败，请检查 API Key 与模型访问权限', False),
             (ModelNotFoundError, 'model_not_found', '模型不存在或无权访问，请检查模型名称与供应商配置', False),
             (ModelFeatureUnsupportedError, 'model_feature_unsupported', '当前模型不支持本轮所需能力', False),

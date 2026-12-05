@@ -303,7 +303,8 @@ class PydanticAICodingSession:
                     *([] if uses_coder else [RepairToolArguments()]),
                     *resource_capabilities,
                     *([CodingVerification(max_attempts=0), verification_events] if workspace is not None else []),
-                    *([Coder(repo_context=True, sub_agents=False, caching=False)] if uses_coder else []),
+                    # 执行时限交给现有中断流程处理，避免提前收尾被记为成功
+                    *([Coder(sub_agents=False, caching=False, wrap_up_at_limits=False)] if uses_coder else []),
                     *([RepoContext()] if workspace is not None and not uses_coder else []),
                 ],
                 retries=settings.AI_BUDDY_AGENT_RETRIES,

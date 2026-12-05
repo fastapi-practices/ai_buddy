@@ -1,8 +1,8 @@
-pydantic-ai-slim[openai,google,anthropic,xai,openrouter,mcp,retries,tavily,duckduckgo,ag-ui,exa,web-fetch]==2.78.0
+pydantic-ai-slim[openai,google,anthropic,xai,openrouter,mcp,retries,tavily,duckduckgo,ag-ui,exa,web-fetch]==2.79.0
 # ag-ui extra 不限制协议版本上限，需显式固定到移除 THINKING_* 事件的 1.0
 ag-ui-protocol==1.0.0
 # Harness 已合仓到 pydantic-ai，仍独立发布并保留 pydantic_ai_harness 导入路径；PostgresMemoryStore 也由它提供
-pydantic-ai-harness[codemode,coder,opensandbox,repair-tool-arguments]==0.78.0
+pydantic-ai-harness[codemode,coder,opensandbox,repair-tool-arguments]==0.79.0
 agent-client-protocol==1.1.0
 jsonpatch==1.48
 jsonschema==4.26.0
@@ -21,7 +21,7 @@ python-docx==1.2.0
 python-pptx==1.0.2
 openpyxl==3.1.5
 office-oxide==0.1.17
-huggingface-hub==2.5.0
+huggingface-hub==2.6.0
 numpy==2.5.5
 tokenizers==0.23.3
 rapidocr==3.10.0
