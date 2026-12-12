@@ -1,5 +1,6 @@
 import httpx2
 
+from pydantic_ai.models import create_async_httpx2_client
 from pydantic_ai.retries import AsyncHTTPX2TenacityTransport, RetryConfig, wait_retry_after
 from tenacity import retry_if_exception_type, stop_after_attempt
 
@@ -8,7 +9,7 @@ from backend.core.conf import settings
 
 def build_retry_http_client() -> httpx2.AsyncClient:
     """构建带重试的 HTTP 客户端"""
-    return httpx2.AsyncClient(
+    return create_async_httpx2_client(
         transport=AsyncHTTPX2TenacityTransport(
             config=RetryConfig(
                 retry=retry_if_exception_type((

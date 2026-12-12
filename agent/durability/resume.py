@@ -8,12 +8,12 @@ from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent
 
 from backend.common.log import log
 from backend.database.db import async_db_session
+from backend.plugin.ai_buddy.agent.ag_ui import BuddyAGUIAdapter
 from backend.plugin.ai_buddy.agent.durability.recovery import RecoveryContext
-from backend.plugin.ai_buddy.agent.work.ag_ui import BuddyAGUIAdapter
-from backend.plugin.ai_buddy.agent.work.run_store import shared_chat_run_store
-from backend.plugin.ai_buddy.agent.work.runs import ActiveChatRun, monitor_shared_run
-from backend.plugin.ai_buddy.agent.work.session_factory import open_chat_session
-from backend.plugin.ai_buddy.agent.work.stream import StreamLifecycle, build_persisted_lifecycle, observe_native_events
+from backend.plugin.ai_buddy.agent.run_store import shared_chat_run_store
+from backend.plugin.ai_buddy.agent.runs import ActiveChatRun, monitor_shared_run
+from backend.plugin.ai_buddy.agent.session_factory import open_chat_session
+from backend.plugin.ai_buddy.agent.stream import StreamLifecycle, build_persisted_lifecycle, observe_native_events
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.dataclasses import (
     ChatAgentDeps,

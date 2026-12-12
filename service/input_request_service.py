@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.plugin.ai_buddy.agent.work.input_requests import list_input_requests, resolve_input_request
+from backend.plugin.ai_buddy.agent.input_requests import list_input_requests, resolve_input_request
 from backend.plugin.ai_buddy.schema.input_request import GetAIBuddyInputRequestsDetail, ResolveAIBuddyInputRequestParam
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 

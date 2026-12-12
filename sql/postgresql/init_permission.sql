@@ -28,9 +28,6 @@ cross join (
         ('*', 'ask'),
         ('read', 'allow'),
         ('ls', 'allow'),
-        ('git_status', 'allow'),
-        ('git_diff', 'allow'),
-        ('bash_task_output', 'allow'),
         ('search_knowledge', 'allow'),
         ('get_knowledge', 'allow'),
         ('list_skills', 'allow'),
@@ -41,9 +38,6 @@ cross join (
         ('write', 'ask'),
         ('edit', 'ask'),
         ('bash', 'ask'),
-        ('bash_background', 'ask'),
-        ('bash_task_stop', 'ask'),
-        ('run_tests', 'ask'),
         ('write_artifact', 'ask'),
         ('deliver_file', 'ask'),
         ('import_attachment', 'ask'),
@@ -58,9 +52,7 @@ cross join (
         ('update_skill', 'ask'),
         ('write_memory', 'ask'),
         ('edit_memory', 'ask'),
-        ('delete_memory', 'deny'),
-        ('request', 'ask'),
-        ('smart_search', 'ask')
+        ('delete_memory', 'deny')
 ) as v(tool_name, action)
 where p.user_id = 0 and p.code = 'strict' and p.deleted = 0
   and not exists (
@@ -77,9 +69,6 @@ cross join (
         ('*', 'ask'),
         ('read', 'allow'),
         ('ls', 'allow'),
-        ('git_status', 'allow'),
-        ('git_diff', 'allow'),
-        ('bash_task_output', 'allow'),
         ('search_knowledge', 'allow'),
         ('get_knowledge', 'allow'),
         ('list_skills', 'allow'),
@@ -90,9 +79,6 @@ cross join (
         ('write', 'ask'),
         ('edit', 'ask'),
         ('bash', 'ask'),
-        ('bash_background', 'ask'),
-        ('bash_task_stop', 'ask'),
-        ('run_tests', 'ask'),
         ('write_artifact', 'ask'),
         ('deliver_file', 'ask'),
         ('import_attachment', 'ask'),
@@ -107,9 +93,7 @@ cross join (
         ('update_skill', 'ask'),
         ('write_memory', 'allow'),
         ('edit_memory', 'allow'),
-        ('delete_memory', 'deny'),
-        ('request', 'ask'),
-        ('smart_search', 'ask')
+        ('delete_memory', 'deny')
 ) as v(tool_name, action)
 where p.user_id = 0 and p.code = 'balanced' and p.deleted = 0
   and not exists (
@@ -126,9 +110,6 @@ cross join (
         ('*', 'ask'),
         ('read', 'allow'),
         ('ls', 'allow'),
-        ('git_status', 'allow'),
-        ('git_diff', 'allow'),
-        ('bash_task_output', 'allow'),
         ('search_knowledge', 'allow'),
         ('get_knowledge', 'allow'),
         ('list_skills', 'allow'),
@@ -139,9 +120,6 @@ cross join (
         ('write', 'allow'),
         ('edit', 'allow'),
         ('bash', 'ask'),
-        ('bash_background', 'ask'),
-        ('bash_task_stop', 'ask'),
-        ('run_tests', 'allow'),
         ('write_artifact', 'allow'),
         ('deliver_file', 'allow'),
         ('import_attachment', 'allow'),
@@ -156,9 +134,7 @@ cross join (
         ('update_skill', 'allow'),
         ('write_memory', 'allow'),
         ('edit_memory', 'allow'),
-        ('delete_memory', 'deny'),
-        ('request', 'ask'),
-        ('smart_search', 'ask')
+        ('delete_memory', 'deny')
 ) as v(tool_name, action)
 where p.user_id = 0 and p.code = 'convenience' and p.deleted = 0
   and not exists (

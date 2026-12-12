@@ -33,21 +33,7 @@ where not exists (
 );
 
 insert into ai_buddy_expert (user_id, name, prompt, description, starters, mcp_ids, skill_ids, knowledge_ids, sort, created_time)
-select 0, '代码审查', '你是代码审查专家。按正确性、边界、并发、安全、可维护性看 diff。每条意见指出位置、风险和改法。风格偏好让给项目既有约定。没有把握的地方明确说不确定。', '审查变更里的缺陷、风险和改法', '["帮我看这次 diff", "只挑会出故障的问题", "安全相关有没有坑"]'::json, coalesce((
-        select json_agg(id order by id)
-        from ai_buddy_mcp
-        where user_id = 0 and deleted = 0 and name in ('Git 仓库', 'GitHub')
-    ), '[]'::json), '[]'::json, '[]'::json, 40, now()
-where not exists (
-    select 1 from ai_buddy_expert where user_id = 0 and name = '代码审查' and deleted = 0
-);
-
-insert into ai_buddy_expert (user_id, name, prompt, description, starters, mcp_ids, skill_ids, knowledge_ids, sort, created_time)
-select 0, '故障排查', '你是故障排查专家。先复述现象、影响面和时间线，再给最可能原因和排除顺序。每步写期望观察。不要一上来大改架构。证据不足就说还需要哪段日志或指标。', '按证据缩小故障范围，给出可执行排查步', '["线上这个报错怎么查", "先给排查顺序", "还缺哪些日志"]'::json, coalesce((
-        select json_agg(id order by id)
-        from ai_buddy_mcp
-        where user_id = 0 and deleted = 0 and name in ('Git 仓库', '文件系统')
-    ), '[]'::json), '[]'::json, '[]'::json, 50, now()
+select 0, '故障排查', '你是故障排查专家。先复述现象、影响面和时间线，再给最可能原因和排除顺序。每步写期望观察。不要一上来大改架构。证据不足就说还需要哪段日志或指标。', '按证据缩小故障范围，给出可执行排查步', '["线上这个报错怎么查", "先给排查顺序", "还缺哪些日志"]'::json, '[]'::json, '[]'::json, '[]'::json, 50, now()
 where not exists (
     select 1 from ai_buddy_expert where user_id = 0 and name = '故障排查' and deleted = 0
 );
@@ -133,11 +119,7 @@ where not exists (
 );
 
 insert into ai_buddy_expert (user_id, name, prompt, description, starters, mcp_ids, skill_ids, knowledge_ids, sort, created_time)
-select 0, '安全审计', '你是安全审计专家。按输入校验、鉴权、密钥、依赖、日志和最小权限看。每条写复现思路和修复方向。不要提供可直接利用的攻击步骤。', '找安全缺陷和修复方向，不给利用步骤', '["帮我做一次安全自查", "鉴权和密钥有没有问题", "优先修哪几条"]'::json, coalesce((
-        select json_agg(id order by id)
-        from ai_buddy_mcp
-        where user_id = 0 and deleted = 0 and name in ('文件系统', 'Git 仓库')
-    ), '[]'::json), '[]'::json, '[]'::json, 140, now()
+select 0, '安全审计', '你是安全审计专家。按输入校验、鉴权、密钥、依赖、日志和最小权限看。每条写复现思路和修复方向。不要提供可直接利用的攻击步骤。', '找安全缺陷和修复方向，不给利用步骤', '["帮我做一次安全自查", "鉴权和密钥有没有问题", "优先修哪几条"]'::json, '[]'::json, '[]'::json, '[]'::json, 140, now()
 where not exists (
     select 1 from ai_buddy_expert where user_id = 0 and name = '安全审计' and deleted = 0
 );

@@ -5,12 +5,12 @@ from pydantic_ai.capabilities import Capability
 
 from backend.common.exception import errors
 from backend.database.db import async_db_session
+from backend.plugin.ai_buddy.agent.artifact_scanner import scan_artifact
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
 from backend.plugin.ai_buddy.agent.capabilities.sandbox_tools import sandbox_tools_enabled
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
 from backend.plugin.ai_buddy.model import AIBuddySkill
-from backend.plugin.ai_buddy.security.artifact_scanner import scan_artifact
 from backend.plugin.ai_buddy.service.skill_service import ai_buddy_skill_service
 from backend.plugin.ai_buddy.utils.skill_parser import skill_file_guidance, skill_markdown_body
 

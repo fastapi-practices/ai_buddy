@@ -15,7 +15,7 @@ from backend.common.log import log
 from backend.core.conf import settings
 from backend.database.db import async_db_session, uuid4_str
 from backend.database.redis import redis_client
-from backend.plugin.ai_buddy.agent.work.runs import get_local_run
+from backend.plugin.ai_buddy.agent.runs import get_local_run
 from backend.plugin.ai_buddy.cron.schedule import trigger_is_due
 from backend.plugin.ai_buddy.cron.stream import consume_cron_stream
 from backend.plugin.ai_buddy.cron.trigger import parse_trigger

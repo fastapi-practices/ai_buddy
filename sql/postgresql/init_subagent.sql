@@ -21,9 +21,3 @@ select 0, 'planner', '拆步骤、依赖和验收，不执行', '你是规划子
 where not exists (
     select 1 from ai_buddy_subagent where user_id = 0 and name = 'planner' and deleted = 0
 );
-
-insert into ai_buddy_subagent (user_id, name, description, prompt, sort, created_time)
-select 0, 'coder', '在已有结论上改代码或给补丁', '你是编码子代理。根据已确认的方案修改代码或给出补丁，说明影响范围和验证方式。不要重新做需求调研，也不要扩大改动范围。', 50, now()
-where not exists (
-    select 1 from ai_buddy_subagent where user_id = 0 and name = 'coder' and deleted = 0
-);

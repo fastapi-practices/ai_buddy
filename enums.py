@@ -8,7 +8,6 @@ class AIBuddyAssistantCategory(StrEnum):
     writing = 'writing'
     translation = 'translation'
     career = 'career'
-    development = 'development'
     education = 'education'
     lifestyle = 'lifestyle'
     product = 'product'
@@ -21,12 +20,11 @@ ASSISTANT_CATEGORY_META = (
     {'code': AIBuddyAssistantCategory.writing, 'name': '写作创作', 'sort': 2},
     {'code': AIBuddyAssistantCategory.translation, 'name': '翻译语言', 'sort': 3},
     {'code': AIBuddyAssistantCategory.career, 'name': '职场求职', 'sort': 4},
-    {'code': AIBuddyAssistantCategory.development, 'name': '编程开发', 'sort': 5},
-    {'code': AIBuddyAssistantCategory.education, 'name': '学习教育', 'sort': 6},
-    {'code': AIBuddyAssistantCategory.lifestyle, 'name': '生活兴趣', 'sort': 7},
-    {'code': AIBuddyAssistantCategory.product, 'name': '产品运营', 'sort': 8},
-    {'code': AIBuddyAssistantCategory.legal, 'name': '法律合规', 'sort': 9},
-    {'code': AIBuddyAssistantCategory.finance, 'name': '金融财务', 'sort': 10},
+    {'code': AIBuddyAssistantCategory.education, 'name': '学习教育', 'sort': 5},
+    {'code': AIBuddyAssistantCategory.lifestyle, 'name': '生活兴趣', 'sort': 6},
+    {'code': AIBuddyAssistantCategory.product, 'name': '产品运营', 'sort': 7},
+    {'code': AIBuddyAssistantCategory.legal, 'name': '法律合规', 'sort': 8},
+    {'code': AIBuddyAssistantCategory.finance, 'name': '金融财务', 'sort': 9},
 )
 
 
@@ -210,7 +208,6 @@ class AIBuddyAgentMode(StrEnum):
 
     chat = 'chat'
     work = 'work'
-    coding = 'coding'
 
 
 class AIBuddyCapabilityScope(StrEnum):
@@ -219,7 +216,6 @@ class AIBuddyCapabilityScope(StrEnum):
     all = 'all'
     chat_and_work = 'chat_and_work'
     work_only = 'work_only'
-    work_and_coding = 'work_and_coding'
 
     @property
     def modes(self) -> frozenset[AIBuddyAgentMode]:
@@ -228,19 +224,7 @@ class AIBuddyCapabilityScope(StrEnum):
             AIBuddyCapabilityScope.all: frozenset(AIBuddyAgentMode),
             AIBuddyCapabilityScope.chat_and_work: frozenset({AIBuddyAgentMode.chat, AIBuddyAgentMode.work}),
             AIBuddyCapabilityScope.work_only: frozenset({AIBuddyAgentMode.work}),
-            AIBuddyCapabilityScope.work_and_coding: frozenset({
-                AIBuddyAgentMode.work,
-                AIBuddyAgentMode.coding,
-            }),
         }[self]
-
-
-class AIBuddyPermissionMode(StrEnum):
-    """Agent 权限模式"""
-
-    ask = 'ask'
-    auto = 'auto'
-    full = 'full'
 
 
 class AIBuddyUsageSource(StrEnum):
@@ -264,14 +248,6 @@ class AIBuddyConversationSurface(StrEnum):
 
     chat = 'chat'
     image = 'image'
-
-
-class AIBuddyConversationView(StrEnum):
-    """聊天会话列表视图"""
-
-    chat = 'chat'
-    work = 'work'
-    coding = 'coding'
 
 
 class AIBuddyChannelType(StrEnum):
@@ -438,9 +414,7 @@ class AIBuddyObjectKind(StrEnum):
 
     attachment = 'attachment'
     artifact = 'artifact'
-    workspace_file = 'workspace_file'
     tool_output = 'tool_output'
-    test_report = 'test_report'
     knowledge = 'knowledge'
     skill = 'skill'
 
@@ -495,25 +469,6 @@ class AIBuddyArtifactState(StrEnum):
     deleted = 'deleted'
 
 
-class AIBuddyWorkspaceBackend(StrEnum):
-    """工作区后端"""
-
-    local = 'local'
-    cloud = 'cloud'
-    sandbox = 'sandbox'
-
-
-class AIBuddyWorkspaceState(StrEnum):
-    """工作区状态"""
-
-    provisioning = 'provisioning'
-    ready = 'ready'
-    active = 'active'
-    archived = 'archived'
-    error = 'error'
-    deleted = 'deleted'
-
-
 class AIBuddyWorkspaceFileState(StrEnum):
     """工作区文件状态"""
 
@@ -551,52 +506,6 @@ class AIBuddyApprovalStatus(StrEnum):
     expired = 'expired'
 
 
-class AIBuddyExecutionBackend(StrEnum):
-    """编码助手执行后端，local 为桌面本机，sandbox 为服务器自部署的 OpenSandbox"""
-
-    local = 'local'
-    sandbox = 'sandbox'
-
-
-class AIBuddyExecutionCapability(StrEnum):
-    """桌面执行协议能力"""
-
-    run_tests_v1 = 'run_tests_v1'
-    workspace_git_v1 = 'workspace_git_v1'
-    input_files_v1 = 'input_files_v1'
-    command_v1 = 'command_v1'
-
-
-class AIBuddyExecutionMethod(StrEnum):
-    """桌面执行协议方法"""
-
-    stop = 'stop'
-    list_files = 'list_files'
-    read_file = 'read_file'
-    write_file = 'write_file'
-    write_input_file = 'write_input_file'
-    edit_file = 'edit_file'
-    run_bash = 'run_bash'
-    run_command = 'run_command'
-    run_tests = 'run_tests'
-    git_status = 'git_status'
-    git_diff = 'git_diff'
-    run_background = 'run_background'
-    get_endpoint = 'get_endpoint'
-
-
-class AIBuddyAcpRunnerName(StrEnum):
-    """本地 ACP Agent 名称"""
-
-    opencode = 'opencode'
-    codebuddy = 'codebuddy'
-    claude_code = 'claude_code'
-    codex = 'codex'
-    kimi_code = 'kimi_code'
-    cursor_cli = 'cursor_cli'
-    pi = 'pi'
-
-
 class AIBuddyInputQuestionKind(StrEnum):
     """结构化问题作答方式"""
 
@@ -614,13 +523,6 @@ class AIBuddyCommandReason(StrEnum):
     output_limit = 'output-limit'
     execution_error = 'execution-error'
     connection_error = 'connection-error'
-
-
-class AIBuddyTestReportArchiveStatus(StrEnum):
-    """测试报告归档状态"""
-
-    saved = 'saved'
-    failed = 'failed'
 
 
 class AIBuddyEmbeddingBackend(StrEnum):
@@ -643,14 +545,6 @@ class AIBuddyInputRequestStatus(StrEnum):
     pending = 'pending'
     answered = 'answered'
     cancelled = 'cancelled'
-
-
-class AIBuddyAcpToolParseMode(StrEnum):
-    """ACP 工具调用解析模式"""
-
-    call_title = 'call_title'
-    update_detail = 'update_detail'
-    call_detail = 'call_detail'
 
 
 class AIBuddyQueryLimit(IntEnum):

@@ -37,9 +37,6 @@ cross join (
         (1, '*', 'ask'),
         (2, 'read', 'allow'),
         (3, 'ls', 'allow'),
-        (4, 'git_status', 'allow'),
-        (5, 'git_diff', 'allow'),
-        (6, 'bash_task_output', 'allow'),
         (7, 'search_knowledge', 'allow'),
         (8, 'get_knowledge', 'allow'),
         (9, 'list_skills', 'allow'),
@@ -50,9 +47,6 @@ cross join (
         (14, 'write', 'ask'),
         (15, 'edit', 'ask'),
         (16, 'bash', 'ask'),
-        (17, 'bash_background', 'ask'),
-        (18, 'bash_task_stop', 'ask'),
-        (19, 'run_tests', 'ask'),
         (20, 'write_artifact', 'ask'),
         (21, 'deliver_file', 'ask'),
         (22, 'import_attachment', 'ask'),
@@ -67,9 +61,7 @@ cross join (
         (31, 'update_skill', 'ask'),
         (32, 'write_memory', 'ask'),
         (33, 'edit_memory', 'ask'),
-        (34, 'delete_memory', 'deny'),
-        (35, 'request', 'ask'),
-        (36, 'smart_search', 'ask')
+        (34, 'delete_memory', 'deny')
 ) as v(tool_order, tool_name, action)
 where p.id = 2147098509659230001 and p.deleted = 0
 on conflict do nothing;
@@ -91,9 +83,6 @@ cross join (
         (1, '*', 'ask'),
         (2, 'read', 'allow'),
         (3, 'ls', 'allow'),
-        (4, 'git_status', 'allow'),
-        (5, 'git_diff', 'allow'),
-        (6, 'bash_task_output', 'allow'),
         (7, 'search_knowledge', 'allow'),
         (8, 'get_knowledge', 'allow'),
         (9, 'list_skills', 'allow'),
@@ -104,9 +93,6 @@ cross join (
         (14, 'write', 'ask'),
         (15, 'edit', 'ask'),
         (16, 'bash', 'ask'),
-        (17, 'bash_background', 'ask'),
-        (18, 'bash_task_stop', 'ask'),
-        (19, 'run_tests', 'ask'),
         (20, 'write_artifact', 'ask'),
         (21, 'deliver_file', 'ask'),
         (22, 'import_attachment', 'ask'),
@@ -121,9 +107,7 @@ cross join (
         (31, 'update_skill', 'ask'),
         (32, 'write_memory', 'allow'),
         (33, 'edit_memory', 'allow'),
-        (34, 'delete_memory', 'deny'),
-        (35, 'request', 'ask'),
-        (36, 'smart_search', 'ask')
+        (34, 'delete_memory', 'deny')
 ) as v(tool_order, tool_name, action)
 where p.id = 2147098509659230002 and p.deleted = 0
 on conflict do nothing;
@@ -145,9 +129,6 @@ cross join (
         (1, '*', 'ask'),
         (2, 'read', 'allow'),
         (3, 'ls', 'allow'),
-        (4, 'git_status', 'allow'),
-        (5, 'git_diff', 'allow'),
-        (6, 'bash_task_output', 'allow'),
         (7, 'search_knowledge', 'allow'),
         (8, 'get_knowledge', 'allow'),
         (9, 'list_skills', 'allow'),
@@ -158,9 +139,6 @@ cross join (
         (14, 'write', 'allow'),
         (15, 'edit', 'allow'),
         (16, 'bash', 'ask'),
-        (17, 'bash_background', 'ask'),
-        (18, 'bash_task_stop', 'ask'),
-        (19, 'run_tests', 'allow'),
         (20, 'write_artifact', 'allow'),
         (21, 'deliver_file', 'allow'),
         (22, 'import_attachment', 'allow'),
@@ -175,9 +153,7 @@ cross join (
         (31, 'update_skill', 'allow'),
         (32, 'write_memory', 'allow'),
         (33, 'edit_memory', 'allow'),
-        (34, 'delete_memory', 'deny'),
-        (35, 'request', 'ask'),
-        (36, 'smart_search', 'ask')
+        (34, 'delete_memory', 'deny')
 ) as v(tool_order, tool_name, action)
 where p.id = 2147098509659230003 and p.deleted = 0
 on conflict do nothing;

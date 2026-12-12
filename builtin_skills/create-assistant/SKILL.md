@@ -33,7 +33,7 @@ metadata:
 | `category` | 见下表，选最贴近主要用途的一个 |
 | `starters` | 开场白，建议 3 条，用用户的口吻，一句话，最多 8 条 |
 
-分类：`efficiency` 效率办公、`writing` 写作创作、`translation` 翻译语言、`career` 职场求职、`development` 编程开发、`education` 学习教育、`lifestyle` 生活兴趣、`product` 产品运营、`legal` 法律合规、`finance` 金融财务
+分类：`efficiency` 效率办公、`writing` 写作创作、`translation` 翻译语言、`career` 职场求职、`education` 学习教育、`lifestyle` 生活兴趣、`product` 产品运营、`legal` 法律合规、`finance` 金融财务
 
 ## 写角色提示词
 

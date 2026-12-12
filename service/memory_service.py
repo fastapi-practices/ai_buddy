@@ -1,5 +1,5 @@
 from backend.common.exception import errors
-from backend.plugin.ai_buddy.agent.work.memory_store import get_memory_store
+from backend.plugin.ai_buddy.agent.memory_store import get_memory_store
 from backend.plugin.ai_buddy.schema.memory import GetAIBuddyMemoryDetail, GetAIBuddyMemoryListDetail
 from backend.plugin.ai_buddy.utils.memory_paths import memory_path_prefix
 

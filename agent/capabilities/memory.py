@@ -1,12 +1,12 @@
 from pydantic_ai.capabilities import Capability
 from pydantic_ai_harness import Memory
 
+from backend.plugin.ai_buddy.agent.artifact_scanner import buddy_artifact_scanner
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
-from backend.plugin.ai_buddy.agent.work.memory_store import get_memory_store
+from backend.plugin.ai_buddy.agent.memory_store import get_memory_store
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
-from backend.plugin.ai_buddy.security.artifact_scanner import buddy_artifact_scanner
 from backend.plugin.ai_buddy.utils.memory_paths import memory_instructions
 
 

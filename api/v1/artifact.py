@@ -6,12 +6,11 @@ from fastapi import APIRouter, Path, Query, Request, Response
 from backend.common.pagination import CursorPageData, DependsCursorPagination
 from backend.common.response.response_schema import ResponseSchemaModel, response_base
 from backend.common.security.jwt import DependsJwtAuth
-from backend.database.db import CurrentSession, CurrentSessionTransaction
+from backend.database.db import CurrentSession
 from backend.plugin.ai_buddy.schema.artifact import (
     AIBuddyArtifactQueryParam,
     GetAIBuddyArtifactDetail,
     GetAIBuddyArtifactListDetail,
-    RegisterAIBuddyArtifactParam,
 )
 from backend.plugin.ai_buddy.service.artifact_service import ai_buddy_artifact_service
 
@@ -57,20 +56,6 @@ async def download_ai_buddy_artifact(
             'Cache-Control': 'private, no-store',
         },
     )
-
-
-@router.post(
-    '/workspace-reference',
-    summary='注册工作区产物引用',
-    dependencies=[DependsJwtAuth],
-)
-async def register_ai_buddy_artifact_reference(
-    request: Request,
-    db: CurrentSessionTransaction,
-    obj: RegisterAIBuddyArtifactParam,
-) -> ResponseSchemaModel[GetAIBuddyArtifactDetail]:
-    data = await ai_buddy_artifact_service.register_reference(db=db, user_id=request.user.id, obj=obj)
-    return response_base.success(data=data)
 
 
 @router.get('/{pk}', summary='获取产物详情', dependencies=[DependsJwtAuth])

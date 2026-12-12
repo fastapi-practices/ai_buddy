@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyConversationSurface, AIBuddyConversationView
+from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyConversationSurface
 from backend.plugin.ai_buddy.model import AIBuddyConversation
 from backend.plugin.ai_buddy.schema.conversation import CreateAIBuddyConversationParam, UpdateAIBuddyConversationParam
 from backend.utils.timezone import timezone
@@ -105,7 +105,6 @@ class CRUDAIBuddyConversation(CRUDPlus[AIBuddyConversation]):
         q: str | None = None,
         archived: bool = False,
         surface: AIBuddyConversationSurface = AIBuddyConversationSurface.chat,
-        view: AIBuddyConversationView | None = None,
         agent_mode: AIBuddyAgentMode | None = None,
     ) -> Select[tuple[AIBuddyConversation]]:
         """
@@ -117,7 +116,6 @@ class CRUDAIBuddyConversation(CRUDPlus[AIBuddyConversation]):
         :param q: 标题关键字
         :param archived: 是否归档
         :param surface: 会话入口
-        :param view: 聊天列表视图
         :param agent_mode: 最近一轮模式
         :return:
         """
@@ -129,11 +127,8 @@ class CRUDAIBuddyConversation(CRUDPlus[AIBuddyConversation]):
         if q:
             filters['title__ilike'] = f'%{q}%'
         stmt = await self.select(**filters)
-        if view is not None or agent_mode is not None:
-            stmt = stmt.where(self.model.surface == AIBuddyConversationSurface.chat)
-        if view == AIBuddyConversationView.coding:
-            stmt = stmt.where(self.model.agent_mode.in_((AIBuddyAgentMode.work, AIBuddyAgentMode.coding)))
         if agent_mode is not None:
+            stmt = stmt.where(self.model.surface == AIBuddyConversationSurface.chat)
             stmt = stmt.where(self.model.agent_mode == agent_mode)
         if archived:
             stmt = stmt.where(self.model.archived_time.is_not(None))

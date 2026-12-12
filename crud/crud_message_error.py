@@ -13,16 +13,6 @@ from backend.utils.timezone import timezone
 class CRUDAIBuddyMessageError(CRUDPlus[AIBuddyMessageError]):
     """AI 消息错误数据库操作类"""
 
-    async def get_by_message_id(self, db: AsyncSession, message_id: int) -> AIBuddyMessageError | None:
-        """
-        通过消息 ID 获取错误
-
-        :param db: 数据库会话
-        :param message_id: 消息 ID
-        :return:
-        """
-        return await self.select_model_by_column(db, message_id=message_id, deleted=0)
-
     async def get_all_by_message_ids(
         self,
         db: AsyncSession,

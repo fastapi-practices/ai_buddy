@@ -14,7 +14,6 @@ from backend.plugin.ai_buddy.schema.conversation import (
     AIBuddyConversationQueryParam,
     GetAIBuddyConversationDetail,
     GetAIBuddyConversationListDetail,
-    ResolveAIBuddyCodingApprovalParam,
     UpdateAIBuddyConversationArchiveParam,
     UpdateAIBuddyConversationPinnedParam,
     UpdateAIBuddyConversationSourceParam,
@@ -125,7 +124,6 @@ async def get_ai_buddy_conversations_paginated(
         q=query.q,
         archived=query.archived,
         surface=query.surface,
-        view=query.view,
         agent_mode=query.agent_mode,
     )
     return response_base.success(data=data)
@@ -310,24 +308,6 @@ async def stop_ai_buddy_conversation_generation(
         db=db,
         conversation_id=pk,
         user_id=request.user.id,
-    )
-    return response_base.success()
-
-
-@router.post('/{pk}/approvals/{request_id}', summary='提交编码工具审批', dependencies=[DependsJwtAuth])
-async def resolve_ai_buddy_coding_approval(
-    request: Request,
-    db: CurrentSession,
-    pk: Annotated[str, Path(description='对话 ID')],
-    request_id: Annotated[UUID, Path(description='请求 ID')],
-    obj: ResolveAIBuddyCodingApprovalParam,
-) -> ResponseModel:
-    await ai_buddy_conversation_service.resolve_coding_approval(
-        db=db,
-        conversation_id=pk,
-        user_id=request.user.id,
-        request_id=request_id.hex,
-        approved=obj.approved,
     )
     return response_base.success()
 

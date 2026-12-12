@@ -7,14 +7,14 @@ from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import ToolDefinition
 
 from backend.common.log import log
-from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType, AIBuddyToolPolicy
-from backend.plugin.ai_buddy.security.tool_policy import (
+from backend.plugin.ai_buddy.agent.tool_policy import (
     RESOURCE_WRITE_TOOLS,
     SANDBOX_CONFIRM_TOOLS,
     is_mcp_tool,
-    resolve_tool_policy_with_dependencies,
+    resolve_tool_policy,
 )
+from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
+from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType, AIBuddyToolPolicy
 from backend.plugin.ai_buddy.service.approval_audit_service import ai_buddy_approval_audit_service
 
 
@@ -25,7 +25,7 @@ def resolve_work_tool_policy(
     mcp_approve_writes: bool,
 ) -> AIBuddyToolPolicy:
     """
-    按工具来源和本轮覆盖解析工作工具策略，并继承依赖限制
+    按工具来源和本轮覆盖解析工作工具策略
 
     :param tool_def: 工具定义
     :param policies: 本轮工具策略
@@ -38,7 +38,7 @@ def resolve_work_tool_policy(
         or (mcp_approve_writes and is_mcp_tool(tool_def))
     )
     default = AIBuddyToolPolicy.ask if needs_confirm else AIBuddyToolPolicy.allow
-    return resolve_tool_policy_with_dependencies(tool_name=tool_def.name, policies=policies, default=default)
+    return resolve_tool_policy(tool_name=tool_def.name, policies=policies, default=default)
 
 
 def build_tool_policy_hooks(

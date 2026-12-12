@@ -3,11 +3,10 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.common.model import Base, id_key
-from backend.plugin.ai_buddy.enums import AIBuddyWorkspaceState
 
 
 class AIBuddyWorkspace(Base):
-    """AI 工作区表"""
+    """AI 交付工作区表"""
 
     __tablename__ = 'ai_buddy_workspace'
     __table_args__ = (
@@ -24,7 +23,7 @@ class AIBuddyWorkspace(Base):
     revision: Mapped[int] = mapped_column(sa.BigInteger, default=0, server_default='0', comment='工作区版本')
     state: Mapped[str] = mapped_column(
         sa.String(32),
-        default=AIBuddyWorkspaceState.ready.value,
-        server_default=AIBuddyWorkspaceState.ready.value,
+        default='ready',
+        server_default='ready',
         comment='工作区状态',
     )

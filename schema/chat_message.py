@@ -20,7 +20,6 @@ from pydantic import Field
 from backend.plugin.ai_buddy.schema.chat_base import (
     AIBuddyChatMessageMetaSchemaBase,
     AIBuddyChatMessageUsageDetail,
-    AIBuddyChatSchemaBase,
 )
 from backend.plugin.ai_buddy.schema.citation import AIBuddyCitationDetail
 
@@ -28,15 +27,6 @@ type AIBuddyChatAgUiInputContentParam = Annotated[
     TextInputContent | ImageInputContent | AudioInputContent | VideoInputContent | DocumentInputContent,
     Field(discriminator='type'),
 ]
-
-
-class AIBuddyChatAgUiUserMessageInput(UserMessage, AIBuddyChatSchemaBase):
-    """AI 对话用户输入消息参数"""
-
-    content: str | list[AIBuddyChatAgUiInputContentParam] = Field(description='用户输入内容')
-
-
-type AIBuddyChatAgUiInputMessageParam = AIBuddyChatAgUiUserMessageInput
 
 
 class AIBuddyChatAgUiUserMessageDetail(UserMessage, AIBuddyChatMessageMetaSchemaBase):

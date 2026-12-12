@@ -11,15 +11,10 @@ from backend.common.context import ctx
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.database.db import async_db_session, uuid4_str
-from backend.plugin.ai_buddy.agent.coding.execution_bridge import get_bridge as get_execution_bridge
-from backend.plugin.ai_buddy.agent.coding.protocol.acp.bridge import get_bridge as get_acp_bridge
-from backend.plugin.ai_buddy.agent.work.runs import has_active_run
+from backend.plugin.ai_buddy.agent.runs import has_active_run
 from backend.plugin.ai_buddy.crud.crud_follow_up import ai_buddy_follow_up_dao
-from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.enums import (
-    AIBuddyAgentMode,
     AIBuddyConversationSurface,
-    AIBuddyExecutionBackend,
     AIBuddyFollowUpMode,
     AIBuddyFollowUpStatus,
     AIBuddyMessageRole,
@@ -40,14 +35,6 @@ from backend.utils.timezone import timezone
 
 _STEER_REASON = '当前运行时未暴露可确认的实时引导接口，已降级为持久排队'
 _CLAIM_TIMEOUT_SECONDS = 120
-_LOCAL_BRIDGE_REASON = (
-    '本地执行跟进无法派发：桌面执行连接缺失、已断开或已在上一轮结束后关闭（连接仅供单轮使用）'
-    '，请在桌面端重新连接，用新的 executionBridgeId 和 clientRequestId 重新提交'
-)
-_ACP_BRIDGE_REASON = (
-    'ACP 跟进无法派发：本地 Agent 连接缺失、已断开或已在上一轮结束后关闭（连接仅供单轮使用）'
-    '，请在桌面端重新连接，用新的 acpBridgeId 和 clientRequestId 重新提交'
-)
 
 
 class AIBuddyFollowUpService:
@@ -101,20 +88,14 @@ class AIBuddyFollowUpService:
         :param obj: 提交追问参数
         :return:
         """
-        conversation = await self._owned(
+        await self._owned(
             db=db,
             conversation_id=conversation_id,
             user_id=user_id,
             lock=True,
             require_active=True,
         )
-        ai_buddy_conversation_service.validate_agent_mode(
-            conversation=conversation, forwarded_props=obj.forwarded_props
-        )
-        forwarded_props = ai_buddy_conversation_service.resolve_work_location(
-            forwarded_props=obj.forwarded_props,
-            message_rows=await ai_buddy_message_dao.get_all_by_message_index(db, conversation_id),
-        )
+        forwarded_props = obj.forwarded_props
         existing = await ai_buddy_follow_up_dao.get_by_request_id(db, conversation_id, obj.client_request_id)
         if existing is not None:
             if existing.deleted:
@@ -215,14 +196,7 @@ class AIBuddyFollowUpService:
             'forwarded_props': row.forwarded_props,
             **values,
         })
-        conversation = await self._owned(db=db, conversation_id=conversation_id, user_id=user_id)
-        ai_buddy_conversation_service.validate_agent_mode(
-            conversation=conversation, forwarded_props=updated.forwarded_props
-        )
-        forwarded_props = ai_buddy_conversation_service.resolve_work_location(
-            forwarded_props=updated.forwarded_props,
-            message_rows=await ai_buddy_message_dao.get_all_by_message_index(db, conversation_id),
-        )
+        forwarded_props = updated.forwarded_props
         row.content = updated.content
         row.attachments = [item.model_dump(mode='json', by_alias=True) for item in updated.attachments]
         row.forwarded_props = forwarded_props.model_dump(mode='json', by_alias=True)
@@ -319,7 +293,7 @@ class AIBuddyFollowUpService:
             db.expunge(row)
             return row
 
-    async def dispatch(self, *, conversation_id: str) -> None:  # ruff: ignore[complex-structure]
+    async def dispatch(self, *, conversation_id: str) -> None:
         """
         用当前账号权限启动后台运行，不依赖流订阅者
 
@@ -341,36 +315,6 @@ class AIBuddyFollowUpService:
                     'is_superuser': bool(user.is_superuser and row.user_context.get('is_superuser')),
                 }
             forwarded_props = AIBuddyChatForwardedPropsParam.model_validate(row.forwarded_props)
-            bridge_reason = None
-            if forwarded_props.agent_mode == AIBuddyAgentMode.coding:
-                if forwarded_props.acp_runner:
-                    if not forwarded_props.acp_bridge_id or not forwarded_props.acp_runner_name:
-                        bridge_reason = _ACP_BRIDGE_REASON
-                    else:
-                        try:
-                            await get_acp_bridge(
-                                bridge_id=forwarded_props.acp_bridge_id,
-                                user_id=row.user_id,
-                                runner=forwarded_props.acp_runner_name,
-                            )
-                        except errors.RequestError:
-                            bridge_reason = _ACP_BRIDGE_REASON
-                elif forwarded_props.execution_backend == AIBuddyExecutionBackend.local:
-                    if not forwarded_props.execution_bridge_id:
-                        bridge_reason = _LOCAL_BRIDGE_REASON
-                    else:
-                        try:
-                            await get_execution_bridge(
-                                bridge_id=forwarded_props.execution_bridge_id,
-                                user_id=row.user_id,
-                                backend=AIBuddyExecutionBackend.local,
-                                permission_mode=forwarded_props.permission_mode,
-                            )
-                        except errors.RequestError:
-                            bridge_reason = _LOCAL_BRIDGE_REASON
-            if bridge_reason is not None:
-                failure_reason = bridge_reason
-                raise errors.RequestError(msg=bridge_reason)
             run_input = AIBuddyRunAgentInput(
                 thread_id=conversation_id,
                 run_id=row.run_id,

@@ -10,6 +10,7 @@ from backend.common.enums import StatusType
 from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.db import async_db_session
+from backend.plugin.ai_buddy.agent.artifact_scanner import artifact_scan_notice, scan_artifact
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
 from backend.plugin.ai_buddy.cron.schedule import next_run_time
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
@@ -23,7 +24,6 @@ from backend.plugin.ai_buddy.model.skill import AIBuddySkill
 from backend.plugin.ai_buddy.schema.assistant import CreateAIBuddyAssistantParam, UpdateAIBuddyAssistantParam
 from backend.plugin.ai_buddy.schema.cron import CreateAIBuddyCronParam
 from backend.plugin.ai_buddy.schema.expert import CreateAIBuddyExpertParam, UpdateAIBuddyExpertParam
-from backend.plugin.ai_buddy.security.artifact_scanner import artifact_scan_notice, scan_artifact
 from backend.plugin.ai_buddy.service.assistant_service import ai_buddy_assistant_service
 from backend.plugin.ai_buddy.service.cron_service import ai_buddy_cron_service
 from backend.plugin.ai_buddy.service.expert_service import ai_buddy_expert_service

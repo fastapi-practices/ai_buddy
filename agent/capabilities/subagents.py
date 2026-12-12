@@ -8,8 +8,8 @@ from pydantic_ai_harness.sub_agents import DynamicAgentSpec, DynamicAgents, SubA
 from backend.core.conf import settings
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
 from backend.plugin.ai_buddy.agent.capabilities.runtime_hooks import build_tool_policy_hooks
-from backend.plugin.ai_buddy.agent.work.model_settings import build_model_settings
-from backend.plugin.ai_buddy.agent.work.subagent_tools import build_subagent_toolset
+from backend.plugin.ai_buddy.agent.model_settings import build_model_settings
+from backend.plugin.ai_buddy.agent.subagent_tools import build_subagent_toolset
 from backend.plugin.ai_buddy.crud.crud_subagent import ai_buddy_subagent_dao
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType

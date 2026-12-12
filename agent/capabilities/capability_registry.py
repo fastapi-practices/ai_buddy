@@ -4,11 +4,10 @@ from inspect import isawaitable
 from typing import TYPE_CHECKING, Any
 
 from backend.plugin.ai_buddy.agent.capabilities.advisor import build_advisor_capability
-from backend.plugin.ai_buddy.agent.capabilities.base import CapabilityBuilder
 from backend.plugin.ai_buddy.agent.capabilities.builtin_toolset import build_builtin_toolset_capability
 from backend.plugin.ai_buddy.agent.capabilities.compaction import (
     build_compact_on_request_capability,
-    build_compaction_capability,
+    build_compaction_capabilities,
 )
 from backend.plugin.ai_buddy.agent.capabilities.conversation_search import build_conversation_search_capability
 from backend.plugin.ai_buddy.agent.capabilities.files import build_file_understanding_capability
@@ -48,7 +47,7 @@ CAPABILITY_REGISTRY: tuple[CapabilityRegistration, ...] = (
     CapabilityRegistration(builder=build_office_attachments_capability, scope=AIBuddyCapabilityScope.chat_and_work),
     CapabilityRegistration(builder=build_file_understanding_capability, scope=AIBuddyCapabilityScope.all),
     # 压缩先更新持久历史，提醒和记忆随后只注入当前请求
-    CapabilityRegistration(builder=build_compaction_capability, scope=AIBuddyCapabilityScope.all),
+    CapabilityRegistration(builder=build_compaction_capabilities, scope=AIBuddyCapabilityScope.all),
     CapabilityRegistration(builder=build_guardrail_capabilities, scope=AIBuddyCapabilityScope.chat_and_work),
     CapabilityRegistration(builder=build_work_context_capability, scope=AIBuddyCapabilityScope.chat_and_work),
     CapabilityRegistration(builder=build_project_capability, scope=AIBuddyCapabilityScope.all),
@@ -67,26 +66,12 @@ CAPABILITY_REGISTRY: tuple[CapabilityRegistration, ...] = (
     CapabilityRegistration(builder=build_search_capabilities, scope=AIBuddyCapabilityScope.all),
     CapabilityRegistration(builder=build_advisor_capability, scope=AIBuddyCapabilityScope.work_only),
     CapabilityRegistration(builder=build_builtin_toolset_capability, scope=AIBuddyCapabilityScope.chat_and_work),
-    CapabilityRegistration(builder=build_planning_capability, scope=AIBuddyCapabilityScope.work_and_coding),
-    CapabilityRegistration(builder=build_subagents_capability, scope=AIBuddyCapabilityScope.work_and_coding),
+    CapabilityRegistration(builder=build_planning_capability, scope=AIBuddyCapabilityScope.work_only),
+    CapabilityRegistration(builder=build_subagents_capability, scope=AIBuddyCapabilityScope.work_only),
     CapabilityRegistration(builder=build_sandbox_capabilities, scope=AIBuddyCapabilityScope.work_only),
     CapabilityRegistration(builder=build_compact_on_request_capability, scope=AIBuddyCapabilityScope.work_only),
     CapabilityRegistration(builder=build_tool_output_limits_capability, scope=AIBuddyCapabilityScope.chat_and_work),
 )
-
-# coding 模式沿用原有的能力执行顺序，其他模式直接使用注册表顺序
-CAPABILITY_PROFILE_ORDER: dict[AIBuddyAgentMode, tuple[CapabilityBuilder, ...]] = {
-    AIBuddyAgentMode.coding: (
-        build_file_understanding_capability,
-        build_compaction_capability,
-        build_mcp_capability,
-        build_memory_capability,
-        build_project_capability,
-        build_planning_capability,
-        build_search_capabilities,
-        build_subagents_capability,
-    ),
-}
 
 
 def resolve_capability_mode(forwarded_props: AIBuddyForwardedPropsParam) -> AIBuddyAgentMode:
@@ -108,25 +93,7 @@ def capability_registrations_for(mode: AIBuddyAgentMode) -> tuple[CapabilityRegi
     :param mode: Agent 运行模式
     :return:
     """
-    registrations = tuple(registration for registration in CAPABILITY_REGISTRY if mode in registration.scope.modes)
-    profile_order = CAPABILITY_PROFILE_ORDER.get(mode)
-    if profile_order is None:
-        return registrations
-    registrations_by_builder = {registration.builder: registration for registration in registrations}
-    if len(profile_order) != len(registrations_by_builder) or set(profile_order) != set(registrations_by_builder):
-        raise RuntimeError(f'{mode.value} 能力 profile 顺序与注册表不一致')
-
-    return tuple(registrations_by_builder[builder] for builder in profile_order)
-
-
-def capability_builders_for(mode: AIBuddyAgentMode) -> tuple[CapabilityBuilder, ...]:
-    """
-    按模式返回有序能力构建器
-
-    :param mode: Agent 运行模式
-    :return:
-    """
-    return tuple(registration.builder for registration in capability_registrations_for(mode))
+    return tuple(registration for registration in CAPABILITY_REGISTRY if mode in registration.scope.modes)
 
 
 async def build_profile_capabilities(*, mode: AIBuddyAgentMode, context: CapabilityContext) -> CapabilityAssembly:

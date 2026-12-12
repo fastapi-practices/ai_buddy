@@ -12,7 +12,7 @@ from backend.app.admin.crud.crud_user import user_dao
 from backend.common.enums import StatusType
 from backend.common.exception import errors
 from backend.database.db import async_db_session, uuid4_str
-from backend.plugin.ai_buddy.agent.work.runs import attach_event_stream
+from backend.plugin.ai_buddy.agent.runs import attach_event_stream
 from backend.plugin.ai_buddy.channels.adapters import parse_channel_payload
 from backend.plugin.ai_buddy.channels.stream import filter_channel_stream
 from backend.plugin.ai_buddy.crud.crud_channel import ai_buddy_channel_dao

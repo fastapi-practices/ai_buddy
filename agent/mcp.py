@@ -43,7 +43,7 @@ class BuddyMCPToolset(MCPToolset):
 
 async def build_mcp_toolset(*, mcp: AIBuddyMcp, user_id: int) -> BuddyMCPToolset:
     """
-    复用工作、编码与应用请求的 MCP 连接配置
+    复用工作与应用请求的 MCP 连接配置
 
     :param mcp: MCP 服务配置
     :param user_id: 当前用户 ID

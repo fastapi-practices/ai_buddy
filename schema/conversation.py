@@ -8,7 +8,6 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
     AIBuddyConversationSource,
     AIBuddyConversationSurface,
-    AIBuddyConversationView,
     AIBuddyOrigin,
     AIBuddyQueryLimit,
 )
@@ -25,10 +24,6 @@ class AIBuddyConversationQueryParam(SchemaBase):
     surface: AIBuddyConversationSurface = Field(
         AIBuddyConversationSurface.chat,
         description='会话入口',
-    )
-    view: AIBuddyConversationView | None = Field(
-        None,
-        description='聊天列表视图，chat 和 work 显示所有模式，coding 显示工作与编码会话',
     )
     agent_mode: AIBuddyAgentMode | None = Field(None, description='按最近一轮模式精确筛选')
 
@@ -113,12 +108,6 @@ class UpdateAIBuddyConversationSourceParam(SchemaBase):
 
     source: AIBuddyConversationSource = Field(description='目标事实源')
     expected_revision: int | None = Field(None, description='客户端读到的修订号，与当前不一致时返回冲突，不传则不检查')
-
-
-class ResolveAIBuddyCodingApprovalParam(SchemaBase):
-    """编码工具审批结果"""
-
-    approved: bool = Field(description='是否批准本次工具调用')
 
 
 class UpdateAIBuddyConversationWorkspaceParam(SchemaBase):

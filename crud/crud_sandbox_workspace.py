@@ -34,7 +34,6 @@ class CRUDAIBuddySandboxWorkspace(CRUDPlus[AIBuddySandboxWorkspace]):
         user_id: int,
         conversation_id: str,
         sandbox_ref: str,
-        permission_mode: str,
     ) -> AIBuddySandboxWorkspace:
         """
         新建或覆盖对话沙箱登记
@@ -44,7 +43,6 @@ class CRUDAIBuddySandboxWorkspace(CRUDPlus[AIBuddySandboxWorkspace]):
         :param user_id: 用户 ID
         :param conversation_id: 对话 ID
         :param sandbox_ref: 沙箱引用
-        :param permission_mode: 权限模式
         :return:
         """
         if record is None:
@@ -52,12 +50,10 @@ class CRUDAIBuddySandboxWorkspace(CRUDPlus[AIBuddySandboxWorkspace]):
                 user_id=user_id,
                 conversation_id=conversation_id,
                 sandbox_ref=sandbox_ref,
-                permission_mode=permission_mode,
             )
             rows = await self.bulk_create_models(db, [orm_values(record)], flush=True)
             return rows[0]
         record.sandbox_ref = sandbox_ref
-        record.permission_mode = permission_mode
         await db.flush()
         return record
 

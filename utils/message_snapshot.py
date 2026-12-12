@@ -17,7 +17,7 @@ from pydantic_ai import ModelMessage, ModelRequest, ModelResponse
 from pydantic_ai.messages import TextPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
-from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyChatMessageType
+from backend.plugin.ai_buddy.enums import AIBuddyChatMessageType
 from backend.plugin.ai_buddy.schema.chat_base import AIBuddyChatMessageUsageDetail
 from backend.plugin.ai_buddy.schema.chat_message import (
     AIBuddyChatAgUiActivityMessageDetail,
@@ -268,11 +268,7 @@ def _serialize_response_message(
             else AIBuddyChatMessageType(message.state)
         ),
     }
-    display_message = (
-        message
-        if (turn_context or {}).get('agent_mode') == AIBuddyAgentMode.coding
-        else redact_model_response(message, preserve_signed_thinking=False)
-    )
+    display_message = redact_model_response(message, preserve_signed_thinking=False)
     encoded_messages = AGUIAdapter.dump_messages([display_message], preserve_file_data=True)
     snapshot_messages = _build_snapshot_messages_from_encoded_messages(
         encoded_messages=encoded_messages,

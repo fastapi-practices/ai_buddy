@@ -19,7 +19,6 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyArtifactState,
     AIBuddyArtifactStorageBackend,
     AIBuddyObjectKind,
-    AIBuddyWorkspaceBackend,
     AIBuddyWorkspaceFileState,
 )
 from backend.plugin.ai_buddy.model import AIBuddyArtifact
@@ -206,39 +205,26 @@ class AIBuddyArtifactService:
         title = obj.title.strip()
         if not title:
             raise errors.RequestError(msg='产物标题不能为空')
-        workspace = None
-        if obj.workspace_id is not None:
-            workspace = await ai_buddy_workspace_service.get(db=db, user_id=user_id, workspace_id=obj.workspace_id)
-            expected_backend = (
-                AIBuddyWorkspaceBackend.cloud
-                if obj.storage_backend == AIBuddyArtifactStorageBackend.s3
-                else obj.storage_backend
-            )
-            if workspace.backend != expected_backend:
-                raise errors.RequestError(msg='产物存储位置与工作区不一致')
-        metadata: dict[str, str | int | None] = {}
-        storage_id = None
-        if obj.storage_backend == AIBuddyArtifactStorageBackend.s3:
-            if workspace is None:
-                raise errors.RequestError(msg='云端文件产物必须绑定工作区')
-            file = await ai_buddy_workspace_file_dao.get(db, user_id, workspace.workspace_id, obj.relative_path)
-            if (
-                file is None
-                or file.state != AIBuddyWorkspaceFileState.ready
-                or not file.object_key
-                or file.size is None
-                or not file.sha256
-            ):
-                raise errors.RequestError(msg='请先上传工作区文件，再登记产物')
-            if (obj.size is not None and obj.size != file.size) or (obj.sha256 and obj.sha256 != file.sha256):
-                raise errors.ConflictError(msg='工作区文件已变更，请刷新后重新登记')
-            metadata = {'mime_type': file.mime_type, 'size': file.size, 'sha256': file.sha256}
-            storage_id = file.storage_id
+        if obj.storage_backend != AIBuddyArtifactStorageBackend.s3 or obj.workspace_id is None:
+            raise errors.RequestError(msg='文件产物必须保存在云端交付工作区')
+        workspace = await ai_buddy_workspace_service.get(db=db, user_id=user_id, workspace_id=obj.workspace_id)
+        file = await ai_buddy_workspace_file_dao.get(db, user_id, workspace.workspace_id, obj.relative_path)
+        if (
+            file is None
+            or file.state != AIBuddyWorkspaceFileState.ready
+            or not file.object_key
+            or file.size is None
+            or not file.sha256
+        ):
+            raise errors.RequestError(msg='请先上传工作区文件，再登记产物')
+        if (obj.size is not None and obj.size != file.size) or (obj.sha256 and obj.sha256 != file.sha256):
+            raise errors.ConflictError(msg='工作区文件已变更，请刷新后重新登记')
+        metadata: dict[str, str | int | None] = {'mime_type': file.mime_type, 'size': file.size, 'sha256': file.sha256}
         artifact = await ai_buddy_artifact_dao.create(
             db,
             user_id,
             obj.model_copy(update={'title': title, **metadata}),
-            storage_id=storage_id,
+            storage_id=file.storage_id,
             conversation_id=conversation_id,
         )
         artifact.content = ''

@@ -37,31 +37,6 @@ def validate_workspace_id(workspace_id: str) -> str:
     return workspace_id
 
 
-def normalize_workspace_object_prefix(*, user_id: int, workspace_id: str, prefix: str | None) -> str:
-    """
-    校验工作区对象前缀属于当前用户和工作区
-
-    :param user_id: 用户 ID
-    :param workspace_id: 工作区标识
-    :param prefix: 对象前缀
-    :return:
-    """
-    workspace = validate_workspace_id(workspace_id)
-    expected = f'ai_buddy/workspaces/{user_id}/{workspace}'
-    if prefix is None:
-        return expected
-    normalized = prefix.strip().strip('/')
-    parts = normalized.split('/')
-    if (
-        not normalized
-        or any(not part or part in {'.', '..'} for part in parts)
-        or any(ord(char) < 32 for char in normalized)
-        or (normalized != expected and not normalized.startswith(f'{expected}/'))
-    ):
-        raise errors.RequestError(msg='工作区对象前缀非法')
-    return normalized
-
-
 def safe_relative_parts(filename: str, *, msg: str) -> list[str]:
     """
     拆分上传文件路径并拒绝绝对路径和上级目录

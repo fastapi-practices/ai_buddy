@@ -12,8 +12,8 @@ from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.database.redis import redis_client
 from backend.plugin.ai_buddy.agent.durability.recovery import recovery_loop
-from backend.plugin.ai_buddy.agent.work.memory_store import reset_memory_store
-from backend.plugin.ai_buddy.agent.work.runs import shutdown_runs as shutdown_chat_runs
+from backend.plugin.ai_buddy.agent.memory_store import reset_memory_store
+from backend.plugin.ai_buddy.agent.runs import shutdown_runs as shutdown_chat_runs
 from backend.plugin.ai_buddy.cron.tasks import tick_due_crons
 from backend.plugin.ai_buddy.schema.object import AIBuddyObjectGarbageCollectParam
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service

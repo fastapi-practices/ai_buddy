@@ -4,10 +4,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.exception import errors
 from backend.database.db import uuid4_str
-from backend.plugin.ai_buddy.agent.work.runs import has_active_run
+from backend.plugin.ai_buddy.agent.runs import has_active_run
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
-from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyOrigin, AIBuddySlashCommand, AIBuddySlashEntry
+from backend.plugin.ai_buddy.enums import AIBuddyOrigin, AIBuddySlashCommand, AIBuddySlashEntry
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam, AIBuddyChatPolishParam
 from backend.plugin.ai_buddy.schema.conversation import (
     CreateAIBuddyConversationParam,
@@ -349,8 +349,6 @@ class AIBuddySlashService:
         if last_user is None:
             raise errors.RequestError(msg='没有可重试的用户消息')
         context = last_user.turn_context or {}
-        if context.get('agent_mode') == AIBuddyAgentMode.coding:
-            raise errors.RequestError(msg='编码轮不能通过 /retry 重试，请在桌面重新连接工作区或 ACP Agent 后重新发送')
         prompt = ''
         for message in reversed(state.model_messages):
             if is_user_prompt_message(message=message):

@@ -18,9 +18,9 @@ from backend.plugin.ai_buddy.agent.durability.config import (
     durability_recovery_interval_seconds,
     durability_stale_seconds,
 )
+from backend.plugin.ai_buddy.agent.run_store import shared_chat_run_store
+from backend.plugin.ai_buddy.agent.runs import has_active_run
 from backend.plugin.ai_buddy.agent.step_store import ai_buddy_step_store
-from backend.plugin.ai_buddy.agent.work.run_store import shared_chat_run_store
-from backend.plugin.ai_buddy.agent.work.runs import has_active_run
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.crud.crud_step_run import ai_buddy_step_run_dao
@@ -28,10 +28,8 @@ from backend.plugin.ai_buddy.dataclasses import RegenerationPlan
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
     AIBuddyChatGenerationType,
-    AIBuddyExecutionBackend,
     AIBuddyMessageRole,
     AIBuddyMessageStatus,
-    AIBuddyPermissionMode,
     AIBuddyWebSearchType,
 )
 from backend.utils.timezone import timezone
@@ -80,12 +78,7 @@ def _build_forwarded_props(*, conversation: Any, turn_context: dict[str, Any] | 
         'mcp_ids': context.get('mcp_ids') or [],
         'thinking': context.get('thinking'),
         'web_search': context.get('web_search') or AIBuddyWebSearchType.off,
-        'execution_backend': context.get('execution_backend') or AIBuddyExecutionBackend.local,
-        'workspace_id': context.get('workspace_id'),
         'workspace_ref': context.get('workspace_ref'),
-        'permission_mode': context.get('permission_mode') or AIBuddyPermissionMode.ask,
-        'acp_runner': context.get('acp_runner'),
-        'acp_runner_name': context.get('acp_runner_name'),
     }
 
 

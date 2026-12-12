@@ -1,20 +1,13 @@
-from collections.abc import Sequence
-
 import sqlalchemy as sa
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
 from backend.plugin.ai_buddy.model.workspace_file import AIBuddyWorkspaceFile
-from backend.plugin.ai_buddy.schema.workspace_file import (
-    CreateAIBuddyWorkspaceFileParam,
-    UpsertAIBuddyWorkspaceFileParam,
-)
-from backend.utils.timezone import timezone
 
 
 class CRUDAIBuddyWorkspaceFile(CRUDPlus[AIBuddyWorkspaceFile]):
-    """AI 工作区文件清单数据库操作类"""
+    """AI 交付工作区文件清单数据库操作类"""
 
     async def get(
         self,
@@ -40,30 +33,19 @@ class CRUDAIBuddyWorkspaceFile(CRUDPlus[AIBuddyWorkspaceFile]):
             deleted=0,
         )
 
-    async def get_all(self, db: AsyncSession, user_id: int, workspace_id: str) -> Sequence[AIBuddyWorkspaceFile]:
-        """
-        获取工作区全部文件清单
-
-        :param db: 数据库会话
-        :param user_id: 用户 ID
-        :param workspace_id: 工作区 ID
-        :return:
-        """
-        return await self.select_models_order(
-            db,
-            'relative_path',
-            'asc',
-            user_id=user_id,
-            workspace_id=workspace_id,
-            deleted=0,
-        )
-
     async def create(
         self,
         db: AsyncSession,
+        *,
         user_id: int,
         workspace_id: str,
-        obj: CreateAIBuddyWorkspaceFileParam | UpsertAIBuddyWorkspaceFileParam,
+        relative_path: str,
+        object_key: str,
+        storage_id: int,
+        size: int,
+        sha256: str,
+        mime_type: str,
+        state: str,
     ) -> AIBuddyWorkspaceFile:
         """
         创建工作区文件清单
@@ -71,42 +53,33 @@ class CRUDAIBuddyWorkspaceFile(CRUDPlus[AIBuddyWorkspaceFile]):
         :param db: 数据库会话
         :param user_id: 用户 ID
         :param workspace_id: 工作区 ID
-        :param obj: 创建工作区文件参数
+        :param relative_path: 相对路径
+        :param object_key: 对象键
+        :param storage_id: 对象存储 ID
+        :param size: 文件字节数
+        :param sha256: 文件 SHA-256 摘要
+        :param mime_type: 媒体类型
+        :param state: 文件状态
         :return:
         """
-        return await self.create_model(db, obj, user_id=user_id, workspace_id=workspace_id, flush=True)
-
-    async def delete_all(self, db: AsyncSession, user_id: int, workspace_id: str) -> int:
-        """
-        逻辑删除工作区全部文件清单
-
-        :param db: 数据库会话
-        :param user_id: 用户 ID
-        :param workspace_id: 工作区 ID
-        :return:
-        """
-        return await self.delete_model_by_column(
+        rows = await self.bulk_create_models(
             db,
-            logical_deletion=True,
-            deleted_flag_column='deleted',
-            deleted_flag_value=self.model.id,
-            deleted_at_column='deleted_time',
-            deleted_at_factory=timezone.now(),
-            user_id=user_id,
-            workspace_id=workspace_id,
-            deleted=0,
+            [
+                {
+                    'user_id': user_id,
+                    'workspace_id': workspace_id,
+                    'relative_path': relative_path,
+                    'object_key': object_key,
+                    'storage_id': storage_id,
+                    'size': size,
+                    'sha256': sha256,
+                    'mime_type': mime_type,
+                    'state': state,
+                }
+            ],
+            flush=True,
         )
-
-    async def update(self, db: AsyncSession, pk: int, obj: dict) -> int:
-        """
-        更新工作区文件清单
-
-        :param db: 数据库会话
-        :param pk: 记录 ID
-        :param obj: 工作区文件更新字段
-        :return:
-        """
-        return await self.update_model_by_column(db, obj, id=pk, deleted=0)
+        return rows[0]
 
     async def update_if_revision(self, db: AsyncSession, pk: int, revision: int, obj: dict) -> int:
         """
@@ -115,7 +88,7 @@ class CRUDAIBuddyWorkspaceFile(CRUDPlus[AIBuddyWorkspaceFile]):
         :param db: 数据库会话
         :param pk: 记录 ID
         :param revision: 版本号
-        :param obj: 工作区文件更新字段
+        :param obj: 文件更新字段
         :return:
         """
         result = await db.execute(

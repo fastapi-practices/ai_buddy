@@ -10,14 +10,13 @@ from backend.common.exception import errors
 from backend.common.log import log
 from backend.common.pagination import cursor_paging_data
 from backend.database.db import async_db_session, uuid4_str
-from backend.plugin.ai_buddy.agent.coding.approvals import resolve_approval
-from backend.plugin.ai_buddy.agent.coding.sandbox_runtime import destroy_conversation_sandbox
-from backend.plugin.ai_buddy.agent.work.runs import (
+from backend.plugin.ai_buddy.agent.runs import (
     attach_event_stream,
     has_active_run,
     request_stop_run,
     wait_run_stopped,
 )
+from backend.plugin.ai_buddy.agent.sandbox.runtime import destroy_conversation_sandbox
 from backend.plugin.ai_buddy.crud.crud_assistant import ai_buddy_assistant_dao
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
@@ -28,14 +27,11 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
     AIBuddyConversationAuditAction,
     AIBuddyConversationSurface,
-    AIBuddyConversationView,
-    AIBuddyExecutionBackend,
     AIBuddyMessageStatus,
     AIBuddyOrigin,
     AIBuddyQueryLimit,
 )
 from backend.plugin.ai_buddy.model.conversation import AIBuddyConversation
-from backend.plugin.ai_buddy.model.message import AIBuddyMessage
 from backend.plugin.ai_buddy.schema.chat import (
     AIBuddyChatForwardedPropsParam,
     AIBuddyForwardedPropsParam,
@@ -76,53 +72,6 @@ from backend.utils.timezone import timezone
 class AIBuddyConversationService:
     """AI 对话服务类"""
 
-    @staticmethod
-    def validate_agent_mode(*, conversation: AIBuddyConversation, forwarded_props: AIBuddyForwardedPropsParam) -> None:
-        """
-        允许对话与工作模式互切，编码会话保持独立
-
-        :param conversation: 当前对话
-        :param forwarded_props: 本轮扩展参数
-        :return:
-        """
-        if (
-            isinstance(forwarded_props, AIBuddyChatForwardedPropsParam)
-            and conversation.agent_mode is not None
-            and conversation.agent_mode != forwarded_props.agent_mode
-            and AIBuddyAgentMode.coding in (conversation.agent_mode, forwarded_props.agent_mode)
-        ):
-            raise errors.ConflictError(msg='编码模式与对话、工作模式不能互切，请新建对话')
-
-    @staticmethod
-    def resolve_work_location(
-        *, forwarded_props: AIBuddyChatForwardedPropsParam, message_rows: Sequence[AIBuddyMessage]
-    ) -> AIBuddyChatForwardedPropsParam:
-        """
-        继承首轮工作位置并拒绝已开始会话的位置变更
-
-        :param forwarded_props: 本轮扩展参数
-        :param message_rows: 按消息顺序排列的历史记录
-        :return:
-        """
-        if not message_rows:
-            return forwarded_props
-        backend = next(
-            (
-                row.turn_context['execution_backend']
-                for row in message_rows
-                if isinstance(row.turn_context, dict) and row.turn_context.get('execution_backend') is not None
-            ),
-            None,
-        )
-        if backend is None:
-            return forwarded_props
-        backend = AIBuddyExecutionBackend(backend)
-        if 'execution_backend' in forwarded_props.model_fields_set and forwarded_props.execution_backend != backend:
-            raise errors.ConflictError(msg='对话开始后不能更改工作位置，请新建对话')
-        if forwarded_props.execution_backend == backend:
-            return forwarded_props
-        return forwarded_props.model_copy(update={'execution_backend': backend})
-
     async def prepare_completion(
         self,
         *,
@@ -157,7 +106,6 @@ class AIBuddyConversationService:
         )
         surface = conversation_surface_of(forwarded_props)
         if conversation:
-            self.validate_agent_mode(conversation=conversation, forwarded_props=forwarded_props)
             if conversation.archived_time is not None:
                 raise errors.ConflictError(msg='对话已归档，请恢复后再生成')
             if conversation.surface != surface:
@@ -397,30 +345,6 @@ class AIBuddyConversationService:
         )
         return await attach_event_stream(conversation_id=conversation_id, after_id=after_id or '0-0')
 
-    async def resolve_coding_approval(
-        self,
-        *,
-        db: AsyncSession,
-        conversation_id: str,
-        user_id: int,
-        request_id: str,
-        approved: bool,
-    ) -> None:
-        """
-        校验对话归属后提交当前编码运行的审批
-
-        :param db: 数据库会话
-        :param conversation_id: 对话 ID
-        :param user_id: 当前用户 ID
-        :param request_id: 输入请求 ID
-        :param approved: 是否批准
-        :return:
-        """
-        await self.get_owned_conversation(db=db, conversation_id=conversation_id, user_id=user_id)
-        await resolve_approval(
-            conversation_id=conversation_id, user_id=user_id, request_id=request_id, approved=approved
-        )
-
     @staticmethod
     async def get_owned_conversation(
         *,
@@ -620,7 +544,6 @@ class AIBuddyConversationService:
         q: str | None = None,
         archived: bool = False,
         surface: AIBuddyConversationSurface = AIBuddyConversationSurface.chat,
-        view: AIBuddyConversationView | None = None,
         agent_mode: AIBuddyAgentMode | None = None,
     ) -> dict[str, Any]:
         """
@@ -633,7 +556,6 @@ class AIBuddyConversationService:
         :param q: 标题关键字
         :param archived: 是否归档
         :param surface: 会话入口
-        :param view: 聊天列表视图
         :param agent_mode: 最近一轮模式
         :return:
         """
@@ -644,7 +566,6 @@ class AIBuddyConversationService:
             q=q,
             archived=archived,
             surface=surface,
-            view=view,
             agent_mode=agent_mode,
         )
         page_data = await cursor_paging_data(db, conversation_select)

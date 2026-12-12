@@ -1,7 +1,6 @@
 from fastapi import APIRouter
 
 from backend.core.conf import settings
-from backend.plugin.ai_buddy.api.v1.acp import router as acp_router
 from backend.plugin.ai_buddy.api.v1.approval_audit import router as approval_audit_router
 from backend.plugin.ai_buddy.api.v1.artifact import router as artifact_router
 from backend.plugin.ai_buddy.api.v1.assistant import router as assistant_router
@@ -12,7 +11,6 @@ from backend.plugin.ai_buddy.api.v1.conversation import router as conversation_r
 from backend.plugin.ai_buddy.api.v1.conversation_transfer import router as conversation_transfer_router
 from backend.plugin.ai_buddy.api.v1.cron import router as cron_router
 from backend.plugin.ai_buddy.api.v1.default_model import router as default_model_router
-from backend.plugin.ai_buddy.api.v1.execution import router as execution_router
 from backend.plugin.ai_buddy.api.v1.expert import router as expert_router
 from backend.plugin.ai_buddy.api.v1.image import router as image_router
 from backend.plugin.ai_buddy.api.v1.knowledge import router as knowledge_router
@@ -34,13 +32,10 @@ from backend.plugin.ai_buddy.api.v1.slash import router as slash_router
 from backend.plugin.ai_buddy.api.v1.subagent import router as subagent_router
 from backend.plugin.ai_buddy.api.v1.sync import router as sync_router
 from backend.plugin.ai_buddy.api.v1.web_search import router as web_search_router
-from backend.plugin.ai_buddy.api.v1.workspace import router as workspace_router
 
 v1 = APIRouter(prefix=settings.FASTAPI_API_V1_PATH)
 
 v1.include_router(chat_router, prefix='/chat', tags=['AI 对话'])
-v1.include_router(acp_router, prefix='/acp', tags=['AI ACP 管理'])
-v1.include_router(execution_router, prefix='/execution', tags=['AI 执行后端'])
 v1.include_router(image_router, prefix='/images', tags=['AI 生图'])
 v1.include_router(model_option_router, prefix='/model-options', tags=['AI 模型管理'])
 v1.include_router(web_search_router, prefix='/web-search-options', tags=['AI 联网搜索'])
@@ -66,7 +61,6 @@ v1.include_router(channel_router, prefix='/channels', tags=['AI 通道'])
 v1.include_router(cron_router, prefix='/crons', tags=['AI 定时任务'])
 v1.include_router(permission_router, prefix='/permission-profiles', tags=['AI 权限预设'])
 v1.include_router(slash_router, prefix='/slash', tags=['AI 斜杠指令'])
-v1.include_router(workspace_router, prefix='/workspaces', tags=['AI 工作区'])
 v1.include_router(object_router, prefix='/objects', tags=['AI 统一对象'])
 v1.include_router(attachment_router, prefix='/attachments', tags=['AI 附件'])
 v1.include_router(sync_router, prefix='/sync', tags=['AI 会话同步'])

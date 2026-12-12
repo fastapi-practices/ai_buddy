@@ -19,7 +19,7 @@ def build_reminder_capabilities(ctx: CapabilityContext) -> Sequence[CapabilityRe
         return ()
 
     reminders: list[Reminder] = [
-        Reminder('不要把当前产品当成代码代理：不要主动改仓库或跑 shell，除非用户明确要求。', interval=6, tag=None),
+        Reminder('当前产品不提供代码执行能力：不要主动改仓库或跑 shell。', interval=6, tag=None),
     ]
     if ctx.conversation_goal:
         reminders.append(Reminder(f'对话目标：{ctx.conversation_goal}', interval=4, tag=None))

@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.common.enums import StatusType
 from backend.common.exception import errors
 from backend.core.conf import settings
-from backend.plugin.ai_buddy.agent.work.generation.image import ImageGenerationHandler
+from backend.plugin.ai_buddy.agent.generation.image import ImageGenerationHandler
 from backend.plugin.ai_buddy.crud.crud_default_model import ai_buddy_default_model_dao
 from backend.plugin.ai_buddy.crud.crud_model import ai_buddy_model_dao
 from backend.plugin.ai_buddy.crud.crud_provider import ai_buddy_provider_dao

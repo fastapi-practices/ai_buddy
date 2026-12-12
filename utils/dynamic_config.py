@@ -8,7 +8,6 @@ from backend.database.redis import redis_client
 from backend.plugin.ai_buddy.enums import (
     AIBuddyDocumentExtractBackend,
     AIBuddyEmbeddingBackend,
-    AIBuddyExecutionBackend,
     AIBuddyOcrBackend,
 )
 from backend.plugin.ai_buddy.utils.knowledge_reindex import schedule_reindex
@@ -85,22 +84,7 @@ def _ocr_backend(value: str) -> str:
         raise ValueError('OCR 后端配置无效') from exc
 
 
-def _execution_backend(value: str) -> str:
-    """
-    校验默认执行后端
-
-    :param value: 配置原文
-    :return:
-    """
-    text = (value or '').strip().lower()
-    try:
-        return AIBuddyExecutionBackend(text).value
-    except ValueError as exc:
-        raise ValueError('默认执行后端配置无效') from exc
-
-
 _AI_CONFIG_MAPPING: dict[str, Callable[[str], object]] = {
-    'AI_BUDDY_AGENT_EXECUTION_BACKEND': _execution_backend,
     'AI_BUDDY_EXA_API_KEY': str,
     'AI_BUDDY_KEENABLE_API_KEY': str,
     'AI_BUDDY_TAVILY_API_KEY': str,

@@ -1,16 +1,12 @@
 from typing import Annotated, Any, Literal
 
-from pydantic import Discriminator, Field, Tag, TypeAdapter, model_validator
+from pydantic import Discriminator, Field, Tag, TypeAdapter
 
-from backend.common.exception import errors
 from backend.plugin.ai_buddy.enums import (
-    AIBuddyAcpRunnerName,
     AIBuddyAgentMode,
     AIBuddyChatGenerationType,
     AIBuddyChatThinkingType,
     AIBuddyConversationSurface,
-    AIBuddyExecutionBackend,
-    AIBuddyPermissionMode,
     AIBuddyToolPolicy,
     AIBuddyWebSearchType,
     AIBuddyWorkspaceRefKind,
@@ -18,7 +14,6 @@ from backend.plugin.ai_buddy.enums import (
 from backend.plugin.ai_buddy.schema.chat_base import AIBuddyChatSchemaBase, AIBuddyRunAgentInput
 from backend.plugin.ai_buddy.schema.image import AIBuddyImageForwardedPropsParam
 from backend.plugin.ai_buddy.schema.quote import AIBuddyMessageQuote
-from backend.plugin.ai_buddy.utils.workspace import validate_workspace_id
 
 
 class AIBuddyChatModelSelectParam(AIBuddyChatSchemaBase):
@@ -52,10 +47,8 @@ class AIBuddyChatRuntimeParam(AIBuddyChatSchemaBase):
     permission_profile_id: int | None = Field(None, description='服务端工具权限预设 ID')
     web_search: AIBuddyWebSearchType = Field(default=AIBuddyWebSearchType.off, description='网络搜索模式')
     workspace_ref: AIBuddyChatWorkspaceRefParam | None = Field(None, description='工作区引用')
-    workspace_id: str | None = Field(None, description='编码工作区 ID')
     advisor_model: str | None = Field(None, description='顾问模型名称，空值表示不启用')
     file_understanding_model: str | None = Field(None, description='当前供应商下的文件理解模型，空值表示不启用')
-    smart_search_model: str | None = Field(None, description='当前供应商下的代码语义搜索模型，仅内置编码模式生效')
     cache_enabled: bool = Field(default=True, description='是否启用 SDK 管理的提示词缓存')
     background_subagents_enabled: bool = Field(default=False, description='是否允许子代理在本轮后台执行')
     durability_enabled: bool | None = Field(default=None, description='是否启用容灾执行，空值沿用服务端默认')
@@ -68,45 +61,8 @@ class AIBuddyChatRuntimeParam(AIBuddyChatSchemaBase):
     compaction_max_messages: int | None = Field(None, description='触发滑动窗口压缩的消息数上限')
     agent_mode: AIBuddyAgentMode = Field(
         default=AIBuddyAgentMode.work,
-        description='本轮交互模式，chat 用于问答和讨论，work 执行资料与产物任务，coding 执行代码仓库任务',
+        description='本轮交互模式，chat 用于问答和讨论，work 执行资料与产物任务',
     )
-    permission_mode: AIBuddyPermissionMode = Field(
-        default=AIBuddyPermissionMode.ask,
-        description='编码模式权限，仅 agent_mode=coding 时生效',
-    )
-    acp_runner: bool | None = Field(None, description='编码轮是否挂 acp_runner，由客户端指定，空值表示不启用')
-    acp_runner_name: AIBuddyAcpRunnerName | None = Field(None, description='本轮启用的 ACP runner 名，空则使用默认集合')
-
-    acp_bridge_id: str | None = Field(None, pattern=r'^[a-f0-9]{32}$', description='桌面端本地 ACP 连接 ID')
-    acp_imported_attachment_hashes: list[Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]] = Field(
-        default_factory=list, description='桌面端已导入当前工作区的本轮附件 SHA-256'
-    )
-    execution_backend: AIBuddyExecutionBackend = Field(
-        default=AIBuddyExecutionBackend.local,
-        description=(
-            '工作与编码模式的工作位置，local 为在你的计算机上，sandbox 为服务端 OpenSandbox，首轮确定后不可更改'
-        ),
-    )
-    execution_bridge_id: str | None = Field(
-        None, pattern=r'^[a-f0-9]{32}$', description='内置编码助手的桌面执行连接 ID，独立于 ACP 连接'
-    )
-
-    @model_validator(mode='after')
-    def validate_workspace(self) -> 'AIBuddyChatRuntimeParam':
-        """校验编码工作区标识"""
-        if self.workspace_id is not None:
-            try:
-                self.workspace_id = validate_workspace_id(self.workspace_id.strip())
-            except errors.RequestError as exc:
-                raise ValueError(exc.msg) from exc
-        return self
-
-    @model_validator(mode='after')
-    def validate_acp_config(self) -> 'AIBuddyChatRuntimeParam':
-        """本地连接必须绑定到一个明确的 runner"""
-        if self.acp_bridge_id is not None and self.acp_runner_name is None:
-            raise ValueError('ACP 本地连接需要指定 runner 名称')
-        return self
 
 
 class AIBuddyChatModelSettingsParam(AIBuddyChatSchemaBase):

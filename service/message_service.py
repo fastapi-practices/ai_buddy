@@ -1,5 +1,4 @@
 from dataclasses import asdict, replace
-from typing import Any
 
 import anyio
 
@@ -12,14 +11,14 @@ from backend.common.context import ctx
 from backend.common.exception import errors
 from backend.common.log import log
 from backend.database.db import async_db_session
-from backend.plugin.ai_buddy.agent.work.inputs import build_run_context
-from backend.plugin.ai_buddy.agent.work.runs import abort_prepared_run, activate_run
-from backend.plugin.ai_buddy.agent.work.session_factory import open_chat_session
+from backend.plugin.ai_buddy.agent.inputs import build_run_context
+from backend.plugin.ai_buddy.agent.runs import abort_prepared_run, activate_run
+from backend.plugin.ai_buddy.agent.session_factory import open_chat_session
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.crud.crud_message_error import ai_buddy_message_error_dao
 from backend.plugin.ai_buddy.dataclasses import RegenerationPersistenceContext, RegenerationPlan
-from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyMessageStatus, AIBuddyOrigin
+from backend.plugin.ai_buddy.enums import AIBuddyMessageStatus, AIBuddyOrigin
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam, AIBuddyChatRegenerateParam
 from backend.plugin.ai_buddy.schema.conversation import UpdateAIBuddyConversationParam
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
@@ -57,7 +56,6 @@ class AIBuddyMessageService:
         :param accept: Accept 请求头
         :return:
         """
-        self._require_work_regeneration(agent_mode=obj.forwarded_props.agent_mode)
         run_context = build_run_context(
             run_input=obj,
             forwarded_props=obj.forwarded_props,
@@ -81,24 +79,6 @@ class AIBuddyMessageService:
                     require_messages=True,
                 )
                 assert state.conversation is not None
-                target_index, _ = get_regenerate_target(state=state, pk=pk)
-                forwarded_props = ai_buddy_conversation_service.resolve_work_location(
-                    forwarded_props=forwarded_props, message_rows=state.message_rows
-                )
-                run_context = replace(
-                    run_context,
-                    forwarded_props=forwarded_props,
-                    run_input=run_context.run_input.model_copy(
-                        update={'forwarded_props': forwarded_props.model_dump(mode='json')}
-                    ),
-                )
-                ai_buddy_conversation_service.validate_agent_mode(
-                    conversation=state.conversation, forwarded_props=forwarded_props
-                )
-                self._require_work_regeneration(
-                    agent_mode=forwarded_props.agent_mode,
-                    turn_context=state.message_rows[target_index].turn_context,
-                )
                 session, agent = await open_chat_session(
                     db=db,
                     forwarded_props=forwarded_props,
@@ -116,13 +96,7 @@ class AIBuddyMessageService:
                 )
                 if conversation is None:
                     raise errors.NotFoundError(msg='对话不存在')
-                ai_buddy_conversation_service.validate_agent_mode(
-                    conversation=conversation, forwarded_props=forwarded_props
-                )
-                self._require_work_regeneration(
-                    agent_mode=forwarded_props.agent_mode,
-                    archived=conversation.archived_time is not None,
-                )
+                self._require_active_conversation(archived=conversation.archived_time is not None)
                 await ai_buddy_conversation_service.ensure_idle(db=db, conversation_id=conversation_id)
                 state = await ai_buddy_conversation_service.get_chat_state(
                     db=db,
@@ -132,9 +106,6 @@ class AIBuddyMessageService:
                     require_messages=True,
                 )
                 target_index, target_end_index = get_regenerate_target(state=state, pk=pk)
-                forwarded_props = ai_buddy_conversation_service.resolve_work_location(
-                    forwarded_props=forwarded_props, message_rows=state.message_rows
-                )
                 replacement = next(
                     (message for message in reversed(obj.messages) if isinstance(message, UserMessage)), None
                 )
@@ -314,21 +285,15 @@ class AIBuddyMessageService:
         return count
 
     @staticmethod
-    def _require_work_regeneration(
-        *, agent_mode: AIBuddyAgentMode, turn_context: dict[str, Any] | None = None, archived: bool = False
-    ) -> None:
+    def _require_active_conversation(*, archived: bool) -> None:
         """
-        归档对话不能重生成，编码重生成必须由桌面重新提交执行连接
+        归档对话不能重生成
 
-        :param agent_mode: 代理模式
-        :param turn_context: 消息轮次上下文
         :param archived: 是否已归档
         :return:
         """
         if archived:
             raise errors.ConflictError(msg='对话已归档，请恢复后再生成')
-        if agent_mode == AIBuddyAgentMode.coding or (turn_context or {}).get('agent_mode') == AIBuddyAgentMode.coding:
-            raise errors.RequestError(msg='编码回复暂不支持重生成，请在桌面重新连接工作区或 ACP Agent 后重新发送')
 
 
 ai_buddy_message_service: AIBuddyMessageService = AIBuddyMessageService()

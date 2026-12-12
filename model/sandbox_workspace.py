@@ -18,4 +18,3 @@ class AIBuddySandboxWorkspace(Base):
     user_id: Mapped[int] = mapped_column(sa.BigInteger, index=True, comment='用户 ID')
     conversation_id: Mapped[str] = mapped_column(sa.String(128), comment='对话 ID')
     sandbox_ref: Mapped[str] = mapped_column(sa.String(255), comment='OpenSandbox 实例 ID')
-    permission_mode: Mapped[str] = mapped_column(sa.String(16), comment='创建时的权限模式')

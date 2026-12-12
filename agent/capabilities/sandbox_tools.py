@@ -17,19 +17,17 @@ from backend.common.log import log
 from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
-from backend.plugin.ai_buddy.agent.coding.attachments import input_attachment_path
-from backend.plugin.ai_buddy.agent.coding.delivery import deliver_sandbox_file
-from backend.plugin.ai_buddy.agent.coding.sandbox import CodingSandbox
-from backend.plugin.ai_buddy.agent.coding.sandbox_runtime import create_coding_sandbox, has_server_sandbox
+from backend.plugin.ai_buddy.agent.sandbox.attachments import input_attachment_path
+from backend.plugin.ai_buddy.agent.sandbox.delivery import deliver_sandbox_file
+from backend.plugin.ai_buddy.agent.sandbox.runtime import has_server_sandbox, open_sandbox
+from backend.plugin.ai_buddy.agent.sandbox.workspace import WorkSandbox
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
     AIBuddyArtifactKind,
     AIBuddyChatGenerationType,
     AIBuddyCommandReason,
-    AIBuddyExecutionBackend,
     AIBuddyOrigin,
-    AIBuddyPermissionMode,
 )
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.service.skill_service import ai_buddy_skill_service
@@ -65,7 +63,7 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
 
     def __init__(self) -> None:
         """创建沙箱工具集，工具以实例方法注册，共享本轮打开的沙箱"""
-        self._sandbox: CodingSandbox | None = None
+        self._sandbox: WorkSandbox | None = None
         self._lock = asyncio.Lock()
         self._toolset = FunctionToolset[ChatAgentDeps]()
         for tool in (
@@ -144,7 +142,7 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
         :return:
         """
 
-        async def action(sandbox: CodingSandbox) -> str:
+        async def action(sandbox: WorkSandbox) -> str:
             """
             列出目录并区分文件与子目录
 
@@ -166,7 +164,7 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
         :return:
         """
 
-        async def action(sandbox: CodingSandbox) -> str:
+        async def action(sandbox: WorkSandbox) -> str:
             """
             执行命令并拼接退出码与输出
 
@@ -190,7 +188,7 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
         :return:
         """
 
-        async def action(sandbox: CodingSandbox) -> str:
+        async def action(sandbox: WorkSandbox) -> str:
             """
             读取技能包并把文本文件写入沙箱
 
@@ -271,7 +269,7 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
             ),
         )
 
-    async def _run(self, ctx: RunContext[ChatAgentDeps], action: Callable[[CodingSandbox], Awaitable[str]]) -> str:
+    async def _run(self, ctx: RunContext[ChatAgentDeps], action: Callable[[WorkSandbox], Awaitable[str]]) -> str:
         """
         打开沙箱并执行工具动作，把业务错误和沙箱服务故障转换为工具结果，避免中断整轮运行
 
@@ -287,20 +285,18 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
             log.warning(f'Work 沙箱调用失败: {exc!r}')
             return '错误：服务端沙箱暂不可用，请稍后重试或联系管理员检查沙箱服务'
 
-    async def _open(self, ctx: RunContext[ChatAgentDeps]) -> CodingSandbox:
+    async def _open(self, ctx: RunContext[ChatAgentDeps]) -> WorkSandbox:
         """
-        按对话接回或新建服务端沙箱，权限固定为禁止出网的 ask 级别，并发调用只打开一次
+        按对话接回或新建服务端沙箱，沙箱固定禁止出网，并发调用只打开一次
 
         :param ctx: 运行上下文
         :return:
         """
         async with self._lock:
             if self._sandbox is None:
-                self._sandbox = await create_coding_sandbox(
+                self._sandbox = await open_sandbox(
                     conversation_id=ctx.deps.conversation_id,
                     user_id=ctx.deps.user_id,
-                    permission_mode=AIBuddyPermissionMode.ask,
-                    execution_backend=AIBuddyExecutionBackend.sandbox,
                 )
             return self._sandbox
 

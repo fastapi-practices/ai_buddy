@@ -74,17 +74,3 @@ class AIBuddyCommandResult(AIBuddyCommandParam):
         if not self.result_available and self.exit_code is not None:
             raise ValueError('缺失执行结果时不能提供退出码')
         return self
-
-
-class AIBuddyBackgroundTaskDetail(SchemaBase):
-    """后台命令任务状态与增量日志"""
-
-    task_id: str = Field(description='后台命令任务 ID')
-    running: bool = Field(description='任务是否仍在运行')
-    exit_code: int | None = Field(description='任务结束后的退出码，运行中或未知时为 null')
-    error: str | None = Field(description='任务失败原因')
-    started_at: datetime | None = Field(description='任务开始时间')
-    finished_at: datetime | None = Field(description='任务结束时间')
-    logs: str = Field(description='本次读取并保留的输出')
-    cursor: int | None = Field(description='包含已裁剪字节在内的下次读取游标')
-    truncated: bool = Field(default=False, description='本次读取的日志是否只保留尾部')

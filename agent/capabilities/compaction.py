@@ -1,13 +1,13 @@
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from pydantic_ai import CapabilityEvent, RunContext
+from pydantic_ai.capabilities import AbstractCapability, CompactionRequest, CompactionResult, CompactionThreshold
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai_harness.compaction import (
+    DEFAULT_CONTEXT_WINDOW,
     ClearToolResults,
     CompactOnRequest,
-    CompactionStrategy,
     DeduplicateFileReads,
     FallbackCompaction,
     RelevanceCompaction,
@@ -24,6 +24,7 @@ from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
 
 # 限制摘要请求中的旧工具结果长度，避免长日志挤占上下文
 _SUMMARY_TOOL_RETURN_MAX_CHARS = 500
+_COMPACTION_FRACTION = 0.85
 # 历史低于该估算 token 数时拒绝模型的压缩请求，避免为收益很小的压缩多发一次摘要调用
 _COMPACT_ON_REQUEST_MIN_TOKENS = 20_000
 _COMPACT_ON_REQUEST_MAX_PER_RUN = 2
@@ -45,76 +46,72 @@ class BuddyCompactionCompleted(
     tokens_after: int
 
 
-async def _notify_compaction(
-    ctx: RunContext[ChatAgentDeps],
-    request_context: ModelRequestContext,
-    *,
-    tokenizer: Callable[[str], int] | None,
-    compact: Callable[[RunContext[ChatAgentDeps], ModelRequestContext], Awaitable[ModelRequestContext]],
-) -> ModelRequestContext:
-    """
-    压缩确实改变上下文后发送消息和 token 数变化事件
+@dataclass(kw_only=True)
+class BuddyCompaction(AbstractCapability[ChatAgentDeps]):
+    """按触发原因选择压缩策略，并向客户端报告实际变化"""
 
-    :param ctx: 运行上下文
-    :param request_context: 请求上下文
-    :param tokenizer: token 估算函数
-    :param compact: 实际执行压缩的钩子
-    :return:
-    """
-    previous = list(ctx.messages)
-    result = await compact(ctx, request_context)
-    if result is request_context:
-        return result
+    automatic: AbstractCapability[ChatAgentDeps]
+    max_messages: int | None = None
+    window: SlidingWindowCompaction[ChatAgentDeps] | None = None
 
-    count = len(previous)
-    tokens = estimate_token_count(previous, tokenizer)
-    next_tokens = estimate_token_count(ctx.messages, tokenizer)
-    if count != len(ctx.messages) or tokens != next_tokens:
-        await ctx.emit(
-            BuddyCompactionCompleted(
-                messages_before=count,
-                messages_after=len(ctx.messages),
-                tokens_before=tokens,
-                tokens_after=next_tokens,
+    async def prepare_model_request(
+        self, ctx: RunContext[ChatAgentDeps], request_context: ModelRequestContext
+    ) -> ModelRequestContext:
+        """
+        在 SDK 的 token 阈值之外保留消息数量触发条件
+
+        :param ctx: 运行上下文
+        :param request_context: 请求上下文
+        :return:
+        """
+        if self.max_messages is not None and len(request_context.messages) > self.max_messages:
+            ctx.request_compaction(reason='threshold')
+        return request_context
+
+    async def compact_history(
+        self, ctx: RunContext[ChatAgentDeps], request: CompactionRequest
+    ) -> CompactionResult | None:
+        """
+        压缩历史并保留 SDK 的用量、焦点和压缩记录
+
+        :param ctx: 运行上下文
+        :param request: 压缩请求
+        :return:
+        """
+        if request.reason == 'model_requested' and self.window is not None:
+            keep = min(self.window.keep_messages, _COMPACT_ON_REQUEST_KEEP_MESSAGES)
+            strategy = FallbackCompaction(
+                fallback_chain=[
+                    SummarizingCompaction(keep_messages=keep, tool_return_max_chars=_SUMMARY_TOOL_RETURN_MAX_CHARS),
+                    SlidingWindowCompaction(keep_messages=keep),
+                ]
             )
-        )
-    return result
+            result = await strategy.compact_history(ctx, request)
+        else:
+            result = await self.automatic.compact_history(ctx, request)
+            # 仅消息数超限时，分层策略会因 token 仍在预算内而跳过所有层
+            if (
+                result is None
+                and self.window is not None
+                and self.max_messages is not None
+                and len(request.messages) > self.max_messages
+            ):
+                result = await self.window.compact_history(ctx, request)
+        if result is None:
+            return None
 
-
-class ObservableTieredCompaction(TieredCompaction[ChatAgentDeps]):
-    """在原生压缩确实改变上下文后通知客户端"""
-
-    async def before_model_request(
-        self, ctx: RunContext[ChatAgentDeps], request_context: ModelRequestContext
-    ) -> ModelRequestContext:
-        """
-        压缩上下文后发送消息和 token 数变化事件
-
-        :param ctx: 运行上下文
-        :param request_context: 请求上下文
-        :return:
-        """
-        return await _notify_compaction(
-            ctx, request_context, tokenizer=self.tokenizer, compact=super().before_model_request
-        )
-
-
-class ObservableCompactOnRequest(CompactOnRequest[ChatAgentDeps]):
-    """在模型主动请求的压缩确实改变上下文后通知客户端"""
-
-    async def before_model_request(
-        self, ctx: RunContext[ChatAgentDeps], request_context: ModelRequestContext
-    ) -> ModelRequestContext:
-        """
-        压缩上下文后发送消息和 token 数变化事件
-
-        :param ctx: 运行上下文
-        :param request_context: 请求上下文
-        :return:
-        """
-        return await _notify_compaction(
-            ctx, request_context, tokenizer=self.tokenizer, compact=super().before_model_request
-        )
+        before = estimate_token_count(request.messages)
+        after = estimate_token_count(result.messages)
+        if len(request.messages) != len(result.messages) or before != after:
+            await ctx.emit(
+                BuddyCompactionCompleted(
+                    messages_before=len(request.messages),
+                    messages_after=len(result.messages),
+                    tokens_before=before,
+                    tokens_after=after,
+                )
+            )
+        return result
 
 
 def _workspace_read_key(call: ToolCallPart) -> str | None:
@@ -134,56 +131,53 @@ def _workspace_read_key(call: ToolCallPart) -> str | None:
     return None
 
 
-def build_compaction_capability(ctx: CapabilityContext) -> CapabilityResult:
+def build_compaction_capabilities(ctx: CapabilityContext) -> list[CapabilityResult]:
     """
     先清工具结果和重复读取，必要时再滑动窗口或摘要
 
     :param ctx: 能力构建上下文
     :return:
     """
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
-        return CapabilityResult(capability=None)
-    if ctx.forwarded_props.compaction_enabled is False:
-        return CapabilityResult(capability=None)
+    if (
+        ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text
+        or ctx.forwarded_props.compaction_enabled is False
+    ):
+        return []
 
-    keep_messages = ctx.forwarded_props.compaction_keep_messages or settings.AI_BUDDY_COMPACTION_KEEP_MESSAGES
-    max_messages = ctx.forwarded_props.compaction_max_messages or settings.AI_BUDDY_COMPACTION_MAX_MESSAGES
+    window_size = ctx.context_window
+    if window_size is None and (ctx.model is None or ctx.model.context_window is None):
+        window_size = DEFAULT_CONTEXT_WINDOW
+    threshold = CompactionThreshold(fraction=_COMPACTION_FRACTION, context_window=window_size)
     if ctx.forwarded_props.compaction_strategy == 'relevance':
-        return CapabilityResult(
-            capability=ObservableTieredCompaction(
-                tiers=[
-                    RelevanceCompaction(
-                        model=ctx.model,
-                        max_tokens=1,
-                        context_window=ctx.context_window,
-                        target_fraction=0.7,
-                        judge_concurrency=2,
-                    )
-                ],
-                target_fraction=0.85,
-                context_window=ctx.context_window,
+        handler = BuddyCompaction(
+            automatic=RelevanceCompaction(
+                model=ctx.model,
+                context_window=window_size,
+                target_fraction=0.7,
+                judge_concurrency=2,
             )
         )
-    tiers: list[CompactionStrategy] = [
-        ClearToolResults(max_tokens=1, keep_pairs=4),
-        DeduplicateFileReads(file_key=_workspace_read_key),
-        SlidingWindowCompaction(
-            max_messages=max_messages,
-            keep_messages=keep_messages,
-        ),
-        SummarizingCompaction(
-            max_tokens=1,
-            keep_messages=keep_messages,
-            tool_return_max_chars=_SUMMARY_TOOL_RETURN_MAX_CHARS,
-        ),
-    ]
-    return CapabilityResult(
-        capability=ObservableTieredCompaction(
-            tiers=tiers,
-            target_fraction=0.85,
-            context_window=ctx.context_window,
+    else:
+        keep_messages = ctx.forwarded_props.compaction_keep_messages or settings.AI_BUDDY_COMPACTION_KEEP_MESSAGES
+        window = SlidingWindowCompaction(keep_messages=keep_messages)
+        handler = BuddyCompaction(
+            max_messages=ctx.forwarded_props.compaction_max_messages or settings.AI_BUDDY_COMPACTION_MAX_MESSAGES,
+            window=window,
+            automatic=TieredCompaction(
+                tiers=[
+                    ClearToolResults(keep_pairs=4),
+                    DeduplicateFileReads(file_key=_workspace_read_key),
+                    window,
+                    SummarizingCompaction(
+                        keep_messages=keep_messages,
+                        tool_return_max_chars=_SUMMARY_TOOL_RETURN_MAX_CHARS,
+                    ),
+                ],
+                target_fraction=_COMPACTION_FRACTION,
+                context_window=window_size,
+            ),
         )
-    )
+    return [CapabilityResult(capability=threshold), CapabilityResult(capability=handler)]
 
 
 def build_compact_on_request_capability(ctx: CapabilityContext) -> CapabilityResult:
@@ -202,22 +196,8 @@ def build_compact_on_request_capability(ctx: CapabilityContext) -> CapabilityRes
     ):
         return CapabilityResult(capability=None)
 
-    keep_messages = min(
-        ctx.forwarded_props.compaction_keep_messages or settings.AI_BUDDY_COMPACTION_KEEP_MESSAGES,
-        _COMPACT_ON_REQUEST_KEEP_MESSAGES,
-    )
     return CapabilityResult(
-        capability=ObservableCompactOnRequest(
-            FallbackCompaction(
-                fallback_chain=[
-                    SummarizingCompaction(
-                        max_tokens=1,
-                        keep_messages=keep_messages,
-                        tool_return_max_chars=_SUMMARY_TOOL_RETURN_MAX_CHARS,
-                    ),
-                    SlidingWindowCompaction(max_messages=keep_messages, keep_messages=keep_messages),
-                ],
-            ),
+        capability=CompactOnRequest(
             min_tokens=_COMPACT_ON_REQUEST_MIN_TOKENS,
             max_per_run=_COMPACT_ON_REQUEST_MAX_PER_RUN,
         ),
