@@ -1,7 +1,7 @@
 import codecs
 import json
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterable
 from contextlib import aclosing
 from typing import Any
 
@@ -43,7 +43,7 @@ def _parse_sse_payload(frame: str) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-async def _iter_sse_frames(chunks: AsyncIterator[str | bytes]) -> AsyncIterator[str]:
+async def _iter_sse_frames(chunks: AsyncIterable[str | bytes | memoryview]) -> AsyncGenerator[str]:
     """
     按 SSE 边界增量解码事件，并在消费结束时关闭源迭代器
 
@@ -93,11 +93,11 @@ def _keep_channel_sse_frame(frame: str, *, show_thinking: bool, show_tool_hints:
 
 
 async def _iter_filtered_frames(
-    chunks: AsyncIterator[str | bytes],
+    chunks: AsyncIterable[str | bytes | memoryview],
     *,
     show_thinking: bool,
     show_tool_hints: bool,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str]:
     """
     生成过滤思考和工具提示后的流式文本帧
 

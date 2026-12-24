@@ -140,13 +140,13 @@ def parse_channel_payload(  # ruff: ignore[complex-structure]
     :param payload: 原始载荷
     :return:
     """
-    event = payload.get('event') if isinstance(payload.get('event'), dict) else {}
-    message = payload.get('message') if isinstance(payload.get('message'), dict) else {}
-    sender = payload.get('sender') if isinstance(payload.get('sender'), dict) else {}
+    event = payload['event'] if isinstance(payload.get('event'), dict) else {}
+    message = payload['message'] if isinstance(payload.get('message'), dict) else {}
+    sender = payload['sender'] if isinstance(payload.get('sender'), dict) else {}
     session_id = None
     if channel_type == AIBuddyChannelType.feishu:
-        sender = event.get('sender') if isinstance(event.get('sender'), dict) else sender
-        message = event.get('message') if isinstance(event.get('message'), dict) else message or payload
+        sender = event['sender'] if isinstance(event.get('sender'), dict) else sender
+        message = event['message'] if isinstance(event.get('message'), dict) else message or payload
         sender_id = sender.get('sender_id')
         sender_ids = sender_id if isinstance(sender_id, dict) else {}
         content = message.get('content')
@@ -200,9 +200,9 @@ def parse_channel_payload(  # ruff: ignore[complex-structure]
             payload.get('external_id'), payload.get('from_user_id'), payload.get('FromUserName'), payload.get('from')
         )
     elif channel_type == AIBuddyChannelType.wecom:
-        body = payload.get('body') if isinstance(payload.get('body'), dict) else payload
-        from_user = body.get('from') if isinstance(body.get('from'), dict) else {}
-        mixed = body.get('mixed') if isinstance(body.get('mixed'), dict) else {}
+        body = payload['body'] if isinstance(payload.get('body'), dict) else payload
+        from_user = body['from'] if isinstance(body.get('from'), dict) else {}
+        mixed = body['mixed'] if isinstance(body.get('mixed'), dict) else {}
         text = _text(body.get('Content'), body.get('text'), body.get('content'), mixed.get('msg_item'))
         external_id = _id(
             payload.get('external_id'),
@@ -217,9 +217,9 @@ def parse_channel_payload(  # ruff: ignore[complex-structure]
             chat_type=_id(body.get('chattype'), body.get('chat_type')),
         )
     elif channel_type == AIBuddyChannelType.telegram:
-        chat = message.get('chat') if isinstance(message.get('chat'), dict) else payload.get('chat') or {}
+        chat = message['chat'] if isinstance(message.get('chat'), dict) else payload.get('chat') or {}
         chat = chat if isinstance(chat, dict) else {}
-        from_user = message.get('from') if isinstance(message.get('from'), dict) else payload.get('from') or {}
+        from_user = message['from'] if isinstance(message.get('from'), dict) else payload.get('from') or {}
         text = _text(payload.get('text'), message.get('text'), message.get('caption'), payload.get('content'))
         external_id = _id(
             payload.get('external_id'),
@@ -237,8 +237,8 @@ def parse_channel_payload(  # ruff: ignore[complex-structure]
             thread_scope=chat_id,
         )
     elif channel_type == AIBuddyChannelType.discord:
-        data = payload.get('d') if isinstance(payload.get('d'), dict) else payload
-        author = data.get('author') if isinstance(data.get('author'), dict) else {}
+        data = payload['d'] if isinstance(payload.get('d'), dict) else payload
+        author = data['author'] if isinstance(data.get('author'), dict) else {}
         text = _text(data.get('content'), data.get('text'))
         external_id = _id(payload.get('external_id'), data.get('external_id'), author.get('id'), data.get('user_id'))
         chat_id = _id(data.get('channel_id'))
@@ -248,9 +248,9 @@ def parse_channel_payload(  # ruff: ignore[complex-structure]
             thread_id=chat_id if data.get('parent_channel_id') else _id(data.get('thread_id')),
         )
     elif channel_type == AIBuddyChannelType.qq:
-        data = payload.get('d') if isinstance(payload.get('d'), dict) else payload
-        author = data.get('author') if isinstance(data.get('author'), dict) else {}
-        sender = data.get('sender') if isinstance(data.get('sender'), dict) else {}
+        data = payload['d'] if isinstance(payload.get('d'), dict) else payload
+        author = data['author'] if isinstance(data.get('author'), dict) else {}
+        sender = data['sender'] if isinstance(data.get('sender'), dict) else {}
         text = _text(data.get('raw_message'), data.get('message'), data.get('content'), data.get('text'))
         if not text and isinstance(data.get('message'), list):
             text = '\n'.join(

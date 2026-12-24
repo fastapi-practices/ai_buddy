@@ -86,9 +86,7 @@ class AIBuddyChannelService:
         return await ai_buddy_channel_dao.delete(db, pk, channel.user_id)
 
     @staticmethod
-    def _normalize(
-        *, obj: CreateAIBuddyChannelParam | UpdateAIBuddyChannelParam
-    ) -> CreateAIBuddyChannelParam | UpdateAIBuddyChannelParam:
+    def _normalize[T: CreateAIBuddyChannelParam | UpdateAIBuddyChannelParam](*, obj: T) -> T:
         """
         规范化通道字段
 

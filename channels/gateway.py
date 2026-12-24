@@ -110,6 +110,6 @@ def build_gateway_channel(
     missing = channel_config.missing_credentials()
     if missing:
         raise ChannelCredentialsError(channel_type.value, missing)
-    if channel_type == AIBuddyChannelType.wechat and len(channel_config.accounts) != 1:
+    if isinstance(channel_config, AIBuddyWeixinConfig) and len(channel_config.accounts) != 1:
         raise ValueError('一个微信通道仅支持一个机器人账号，请分别创建通道')
     return channel_class(processor, config=channel_config, channel_id=channel_id, tenant_id=tenant_id)

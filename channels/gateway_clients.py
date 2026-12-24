@@ -105,6 +105,8 @@ def _bind_sdk_method(method: MethodType, *, globals_override: dict[str, Any]) ->
     :return:
     """
     source = method.__func__
+    if not isinstance(source, FunctionType):
+        raise TypeError('网关仅支持绑定 Python 实例方法')
     function = FunctionType(
         source.__code__,
         source.__globals__ | globals_override,
@@ -213,18 +215,18 @@ class AIBuddyFeishuChannel(FeishuChannel):
         client = self._ws_client
         run_until_complete = loop.run_until_complete
 
-        def run_sdk(awaitable: Any) -> Any:
+        def run_sdk(future: Any) -> Any:
             # SDK 在两次运行循环之间可能开始新任务，停机后禁止再次进入循环
             """
             在网关事件循环中执行 SDK 异步调用
 
-            :param awaitable: SDK 异步调用
+            :param future: SDK 异步调用
             :return:
             """
             if self._ws_stop_requested:
-                awaitable.close()
+                future.close()
                 raise asyncio.CancelledError
-            return run_until_complete(awaitable)
+            return run_until_complete(future)
 
         try:
             if client is None:

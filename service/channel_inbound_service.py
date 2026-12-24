@@ -285,10 +285,10 @@ class AIBuddyChannelInboundService:
         :param config: 通道配置
         :return:
         """
-        message = payload.get('d') if isinstance(payload.get('d'), dict) else payload
+        message = payload['d'] if isinstance(payload.get('d'), dict) else payload
         if payload.get('t') is not None and payload['t'] != 'MESSAGE_CREATE':
             return None, 'unsupported_event'
-        author = message.get('author') if isinstance(message.get('author'), dict) else {}
+        author = message['author'] if isinstance(message.get('author'), dict) else {}
         if author.get('bot') or message.get('webhook_id'):
             return None, 'bot_message'
         channel_id = str(message.get('channel_id') or '').strip()

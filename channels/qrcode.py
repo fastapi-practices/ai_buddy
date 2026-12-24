@@ -705,7 +705,7 @@ async def poll_wecom_qrcode(*, session_id: str, payload: dict[str, Any]) -> dict
         )
     if status != 'success':
         return payload
-    bot_info = data.get('bot_info') if isinstance(data.get('bot_info'), dict) else {}
+    bot_info = data['bot_info'] if isinstance(data.get('bot_info'), dict) else {}
     bot_id = str(bot_info.get('botid') or '')
     secret = str(bot_info.get('secret') or '')
     if not bot_id or not secret:
@@ -776,7 +776,7 @@ async def poll_qq_qrcode(*, session_id: str, payload: dict[str, Any]) -> dict[st
     result = await _request_qq_qrcode_status(task_id)
     if _platform_code(result, 'retcode') != 0:
         raise errors.RequestError(msg='QQ 扫码查询失败，请重试')
-    data = result.get('data') if isinstance(result.get('data'), dict) else {}
+    data = result['data'] if isinstance(result.get('data'), dict) else {}
     status = int(data.get('status') or 0)
     if status == 2:
         app_id = str(data.get('bot_appid') or '')

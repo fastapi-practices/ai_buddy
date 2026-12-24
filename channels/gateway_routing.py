@@ -40,7 +40,8 @@ class GatewayRoutingMixin(BaseChannel):
         :return:
         """
         super().__init__(processor, config=config, **kwargs)
-        context_config = replace(config.group_context, groups=dict(config.group_context.groups))
+        self._group_policies = config.group_context.groups
+        context_config = replace(config.group_context, groups=dict(self._group_policies))
         self._group_context = _GatewayGroupContextManager(context_config)
 
     def get_debounce_key(self, message: InboundMessage) -> str:
@@ -53,24 +54,27 @@ class GatewayRoutingMixin(BaseChannel):
         external_id, session_id = parse_gateway_identity(message)
         return session_id or f'user:{external_id}'
 
-    async def _prepare_inbound(self, raw_payload: object) -> tuple[InboundMessage, ChannelSubject] | None:
+    async def _prepare_inbound(
+        self, raw_payload: object, *, force_activation: bool = False
+    ) -> tuple[InboundMessage, ChannelSubject] | None:
         """
         在 SDK 群上下文处理前归一身份，并冻结本次发送目标
 
         :param raw_payload: 原始载荷
+        :param force_activation: 强制激活群聊消息
         :return:
         """
         message = self.parse_inbound(raw_payload)
         external_id, session_id = parse_gateway_identity(message)
         if session_id:
             native_group_id = GroupContextManager._conversation_id(message) or session_id.removeprefix('group:')
-            policy = self._config.group_context.groups.get(native_group_id)
+            policy = self._group_policies.get(native_group_id)
             if policy is not None:
                 self._group_context._config.groups[session_id] = dict(policy)
         message = message.model_copy(
             update={'metadata': {**message.metadata, 'sender_id': external_id, _SESSION_FIELD: session_id}}
         )
-        prepared = await super()._prepare_inbound(message)
+        prepared = await super()._prepare_inbound(message, force_activation=force_activation)
         if prepared is None:
             return None
         message, subject = prepared
