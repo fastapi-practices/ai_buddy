@@ -100,6 +100,19 @@ class SharedChatRunStore:
         """
         return bool(await self.client.exists(self._key(conversation_id, 'owner')))
 
+    async def get_active_conversations(self, *, conversation_ids: set[str]) -> set[str]:
+        """
+        批量查询当前持有执行租约的对话
+
+        :param conversation_ids: 本批对话 ID
+        :return:
+        """
+        if not conversation_ids:
+            return set()
+        keys = [self._key(conversation_id, 'owner') for conversation_id in conversation_ids]
+        owners = await self.client.mget(keys)
+        return {cid for cid, owner in zip(conversation_ids, owners, strict=True) if owner is not None}
+
     async def poll(self, *, conversation_id: str, run_id: str, renew: bool) -> int:
         """
         检查租约和取消信号，并按需续期
@@ -288,6 +301,12 @@ class SharedChatRunStore:
         )
         if not result:
             return []
+        if isinstance(result, dict):
+            entries = next(iter(result.values()))
+            # RESP3 的流记录按流名分组
+            if entries and isinstance(entries[0], list):
+                return _decode_stream_entries(entries[0])
+            return _decode_stream_entries(entries)
         return _decode_stream_entries(result[0][1])
 
     async def close_event_log(self, *, conversation_id: str, run_id: str) -> None:
@@ -300,7 +319,7 @@ class SharedChatRunStore:
         """
         meta = await self.get_event_log_meta(conversation_id=conversation_id)
         media_type = str(meta.get('media_type') or 'text/event-stream') if meta else 'text/event-stream'
-        headers = meta.get('headers') if meta and isinstance(meta.get('headers'), dict) else {}
+        headers = meta['headers'] if meta and isinstance(meta.get('headers'), dict) else {}
         await self.set_event_log_meta(
             conversation_id=conversation_id,
             run_id=run_id,

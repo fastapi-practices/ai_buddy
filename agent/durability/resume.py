@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable
 import anyio
 
 from ag_ui.core import BaseEvent, RunAgentInput, RunErrorEvent, RunFinishedEvent, StateSnapshotEvent
+from pydantic_ai_harness.step_persistence import ContinuableSnapshot
 
 from backend.common.log import log
 from backend.database.db import async_db_session
@@ -21,8 +22,9 @@ from backend.plugin.ai_buddy.dataclasses import (
     RegenerationPersistenceContext,
 )
 from backend.plugin.ai_buddy.enums import AIBuddyMessageStatus, AIBuddyOrigin
-from backend.plugin.ai_buddy.schema.chat import parse_forwarded_props
+from backend.plugin.ai_buddy.service.permission_service import ai_buddy_permission_service
 from backend.plugin.ai_buddy.utils.ag_ui import encode_ag_ui_event
+from backend.utils.timezone import timezone
 
 
 async def _publish_events(
@@ -89,11 +91,12 @@ async def _mark_interrupted(*, message_id: int) -> None:
         log.warning(f'收敛容灾恢复失败消息异常 message_id={message_id}: {exc}')
 
 
-async def resume_interrupted_run(*, context: RecoveryContext, run_id: str) -> bool:
+async def resume_interrupted_run(*, context: RecoveryContext, snapshot: ContinuableSnapshot, run_id: str) -> bool:
     """
     从步骤快照续跑被中断的对话生成
 
     :param context: 恢复上下文
+    :param snapshot: 已解码的最新步骤快照
     :param run_id: 恢复运行的运行 ID
     :return:
     """
@@ -101,12 +104,18 @@ async def resume_interrupted_run(*, context: RecoveryContext, run_id: str) -> bo
     agent_session = None
     succeeded = False
     try:
-        forwarded_props = parse_forwarded_props(context.forwarded_props)
         origin = AIBuddyOrigin(context.origin)
         async with async_db_session() as db:
             pending = await ai_buddy_message_dao.get(db, context.assistant_message_id)
             if pending is None or pending.status != AIBuddyMessageStatus.pending:
                 return False
+            forwarded_props = await ai_buddy_permission_service.resolve_chat_policies(
+                db=db,
+                user_id=context.user_id,
+                is_superuser=context.is_superuser,
+                forwarded_props=context.forwarded_props,
+                recovering=True,
+            )
             agent_session, agent = await open_chat_session(
                 db=db,
                 forwarded_props=forwarded_props,
@@ -152,10 +161,16 @@ async def resume_interrupted_run(*, context: RecoveryContext, run_id: str) -> bo
                 plan=context.regeneration,
             )
         )
-        lifecycle = build_persisted_lifecycle(persistence=persistence, checkpoint_messages=context.checkpoint_messages)
+        checkpoint_messages = [message for message in snapshot.messages if message.run_id in context.attempt_ids]
+        lifecycle = build_persisted_lifecycle(persistence=persistence, checkpoint_messages=checkpoint_messages)
+        remaining = (context.deadline - timezone.now()).total_seconds()
+        if remaining <= 0:
+            await _mark_interrupted(message_id=context.assistant_message_id)
+            return False
         event_stream = adapter.run_stream(
+            timeout=remaining,
             deps=deps,
-            message_history=context.message_history,
+            message_history=snapshot.messages,
             conversation_id=conversation_id,
             run_id=run_id,
             cancellation_token=run.cancellation_token,

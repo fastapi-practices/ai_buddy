@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, NamedTuple, cast
 
@@ -14,7 +15,7 @@ from ag_ui.core import (
     UserMessage,
 )
 from pydantic_ai import ModelMessage, ModelRequest, ModelResponse
-from pydantic_ai.messages import TextPart
+from pydantic_ai.messages import SystemPromptPart, TextPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from backend.plugin.ai_buddy.enums import AIBuddyChatMessageType
@@ -31,7 +32,7 @@ from backend.plugin.ai_buddy.schema.chat_message import (
     AIBuddyChatAgUiUserMessageDetail,
 )
 from backend.plugin.ai_buddy.security.output_redaction import redact_model_response
-from backend.plugin.ai_buddy.utils.citation import text_part_citations
+from backend.plugin.ai_buddy.utils.citation import project_search_result, text_part_citations
 
 type SnapshotMessage = (
     AIBuddyChatAgUiUserMessageDetail
@@ -169,12 +170,12 @@ def _build_snapshot_messages_from_encoded_messages(
     if snapshot_messages or not fallback_empty_assistant:
         return snapshot_messages
     return [
-        AIBuddyChatAgUiAssistantMessageDetail(
-            id=base_id,
-            content=None,
-            tool_calls=None,
+        AIBuddyChatAgUiAssistantMessageDetail.model_validate({
             **base_meta,
-        )
+            'id': base_id,
+            'content': None,
+            'tool_calls': None,
+        })
     ]
 
 
@@ -205,19 +206,23 @@ def _serialize_request_message(
     if not message.parts:
         return []
 
+    first = message.parts[0]
     base_meta = {
         'conversation_id': conversation_id,
         'persisted_message_id': message_id,
         'provider_id': provider_id,
         'model_id': model_id,
-        'created_time': message.parts[0].timestamp,
+        'created_time': first.timestamp
+        if isinstance(first, SystemPromptPart | UserPromptPart | ToolReturnPart)
+        else message.timestamp,
         'message_index': message_index,
         'message_type': (
             AIBuddyChatMessageType(message.state) if message.state != 'complete' else AIBuddyChatMessageType.normal
         ),
         'turn_context': turn_context,
     }
-    encoded_messages = AGUIAdapter.dump_messages([message], preserve_file_data=True)
+    parts = [project_search_result(part) if isinstance(part, ToolReturnPart) else part for part in message.parts]
+    encoded_messages = AGUIAdapter.dump_messages([replace(message, parts=parts)], preserve_file_data=True)
     return _build_snapshot_messages_from_encoded_messages(
         encoded_messages=encoded_messages,
         base_meta=base_meta,

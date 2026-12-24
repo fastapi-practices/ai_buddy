@@ -172,11 +172,7 @@ class AIBuddyConversationTransferService:
         conversation = await ai_buddy_conversation_service.get_owned_conversation(
             db=db, conversation_id=conversation_id, user_id=user_id
         )
-        rows = [
-            row
-            for row in await ai_buddy_message_dao.get_all_by_message_index(db, conversation_id)
-            if row.status != AIBuddyMessageStatus.pending
-        ]
+        rows = await ai_buddy_message_dao.get_export_messages(db, conversation_id, limit=_TRANSFER_MAX_MESSAGES + 1)
         if len(rows) > _TRANSFER_MAX_MESSAGES:
             raise errors.RequestError(msg='会话消息过多，超出单次导出上限')
         try:

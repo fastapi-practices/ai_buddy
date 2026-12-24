@@ -1,6 +1,7 @@
 from collections.abc import Collection, Sequence
+from itertools import batched
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -47,8 +48,7 @@ class CRUDAIBuddyStepToolEffect(CRUDPlus[AIBuddyStepToolEffect]):
         """
         await self.bulk_create_models(db, [orm_values(obj)], flush=True)
 
-    @staticmethod
-    async def delete_by_run_ids(db: AsyncSession, run_ids: Collection[str]) -> int:
+    async def delete_by_run_ids(self, db: AsyncSession, run_ids: Collection[str]) -> int:
         """
         物理删除指定运行的记录
 
@@ -56,10 +56,10 @@ class CRUDAIBuddyStepToolEffect(CRUDPlus[AIBuddyStepToolEffect]):
         :param run_ids: 运行 ID 集合
         :return:
         """
-        if not run_ids:
-            return 0
-        stmt = delete(AIBuddyStepToolEffect).where(AIBuddyStepToolEffect.run_id.in_(run_ids))
-        return (await db.execute(stmt)).rowcount
+        count = 0
+        for batch in batched(run_ids, 500):
+            count += await self.delete_model_by_column(db, run_id__in=list(batch), allow_multiple=True)
+        return count
 
 
 ai_buddy_step_tool_effect_dao: CRUDAIBuddyStepToolEffect = CRUDAIBuddyStepToolEffect(AIBuddyStepToolEffect)

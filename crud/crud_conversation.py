@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 import sqlalchemy as sa
 
@@ -119,7 +119,7 @@ class CRUDAIBuddyConversation(CRUDPlus[AIBuddyConversation]):
         :param agent_mode: 最近一轮模式
         :return:
         """
-        filters: dict[str, object] = {'user_id': user_id, 'deleted': 0, 'surface': surface}
+        filters: dict[str, Any] = {'user_id': user_id, 'deleted': 0, 'surface': surface}
         if project_id is not None:
             filters['project_id'] = project_id
         if assistant_id is not None:

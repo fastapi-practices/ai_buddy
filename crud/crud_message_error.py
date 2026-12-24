@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from itertools import batched
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
@@ -25,21 +26,21 @@ class CRUDAIBuddyMessageError(CRUDPlus[AIBuddyMessageError]):
         :param message_ids: 消息 ID 列表
         :return:
         """
-        if not message_ids:
-            return []
-        return await self.select_models(db, message_id__in=list(message_ids), deleted=0)
+        errors = []
+        for batch in batched(dict.fromkeys(message_ids), 200):
+            errors.extend(await self.select_models(db, message_id__in=batch, deleted=0))
+        return errors
 
-    async def create(self, db: AsyncSession, obj: dict[str, Any]) -> AIBuddyMessageError:
+    async def bulk_create(self, db: AsyncSession, objs: list[dict[str, Any]]) -> None:
         """
-        创建消息错误
+        批量创建消息错误
 
         :param db: 数据库会话
-        :param obj: 错误字段
+        :param objs: 错误字段列表
         :return:
         """
-        error = self.model(**obj)
-        rows = await self.bulk_create_models(db, [orm_values(error)], flush=True)
-        return rows[0]
+        for batch in batched(objs, 200):
+            await self.bulk_create_models(db, [orm_values(self.model(**obj)) for obj in batch])
 
     async def upsert(self, db: AsyncSession, obj: dict[str, Any]) -> AIBuddyMessageError:
         """
@@ -55,7 +56,7 @@ class CRUDAIBuddyMessageError(CRUDPlus[AIBuddyMessageError]):
         now = timezone.now()
         payload = {**obj, 'created_time': now}
         insert_stmt = insert(self.model).values(**payload)
-        update_values = {
+        update_values: dict[str, Any] = {
             key: insert_stmt.excluded[key] for key in payload if key not in ('message_id', 'deleted', 'created_time')
         }
         update_values['updated_time'] = now

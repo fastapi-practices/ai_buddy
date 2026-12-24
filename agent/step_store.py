@@ -4,19 +4,23 @@ import json
 from dataclasses import replace
 from typing import Any
 
+from pydantic import TypeAdapter
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 from pydantic_ai_harness.step_persistence import (
     ContinuableSnapshot,
+    EventKind,
     RunRecord,
+    SnapshotState,
     StepEvent,
     StepPersistence,
     ToolEffectRecord,
+    ToolEffectStatus,
 )
-from sqlalchemy.exc import IntegrityError
 
 from backend.database.db import async_db_session
+from backend.plugin.ai_buddy.agent.durability.config import RECOVERY_PROPS_KEY
 from backend.plugin.ai_buddy.crud.crud_step_event import ai_buddy_step_event_dao
 from backend.plugin.ai_buddy.crud.crud_step_message import ai_buddy_step_message_dao
 from backend.plugin.ai_buddy.crud.crud_step_run import ai_buddy_step_run_dao
@@ -24,11 +28,14 @@ from backend.plugin.ai_buddy.crud.crud_step_snapshot import ai_buddy_step_snapsh
 from backend.plugin.ai_buddy.crud.crud_step_tool_effect import ai_buddy_step_tool_effect_dao
 from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps
 from backend.plugin.ai_buddy.model.step_event import AIBuddyStepEvent
-from backend.plugin.ai_buddy.model.step_message import AIBuddyStepMessage
 from backend.plugin.ai_buddy.model.step_run import AIBuddyStepRun
 from backend.plugin.ai_buddy.model.step_snapshot import AIBuddyStepSnapshot
 from backend.plugin.ai_buddy.model.step_tool_effect import AIBuddyStepToolEffect
 from backend.plugin.ai_buddy.service.media_service import decode_model_message_payloads, encode_model_message_payloads
+
+_EVENT_KIND = TypeAdapter(EventKind)
+_SNAPSHOT_STATE = TypeAdapter(SnapshotState)
+_TOOL_EFFECT_STATUS = TypeAdapter(ToolEffectStatus)
 
 
 class BuddyStepPersistence(StepPersistence[ChatAgentDeps]):
@@ -41,9 +48,12 @@ class BuddyStepPersistence(StepPersistence[ChatAgentDeps]):
         metadata = {**self.metadata, 'agent_run_id': ctx.run_id}
         if isinstance(ctx.deps, ChatAgentDeps) and ctx.deps.assistant_message_id is not None:
             metadata['assistant_message_id'] = str(ctx.deps.assistant_message_id)
+            if ctx.deps.has_frontend_tools or ctx.deps.desktop_shell is not None:
+                # 客户端工具与本机授权必须由在线客户端重新声明
+                metadata.pop(RECOVERY_PROPS_KEY, None)
         identity = json.dumps([self.agent_name, ctx.conversation_id, ctx.run_id])
         bound = replace(self, run_id=self.run_id or hashlib.sha256(identity.encode()).hexdigest(), metadata=metadata)
-        return await StepPersistence.for_run(bound, ctx)
+        return await super(BuddyStepPersistence, bound).for_run(ctx)
 
 
 def _run_record(row: AIBuddyStepRun) -> RunRecord:
@@ -73,7 +83,7 @@ def _step_event(row: AIBuddyStepEvent) -> StepEvent:
     """
     return StepEvent(
         run_id=row.run_id,
-        kind=row.kind,
+        kind=_EVENT_KIND.validate_python(row.kind),
         step_index=row.step_index,
         timestamp=row.event_time,
         conversation_id=row.conversation_id,
@@ -98,7 +108,7 @@ def _tool_effect(row: AIBuddyStepToolEffect) -> ToolEffectRecord:
         tool_call_id=row.tool_call_id,
         tool_name=row.tool_name,
         run_id=row.run_id,
-        status=row.status,
+        status=_TOOL_EFFECT_STATUS.validate_python(row.status),
         started_at=row.started_time,
         ended_at=row.ended_time,
         idempotency_key=row.idempotency_key,
@@ -106,7 +116,7 @@ def _tool_effect(row: AIBuddyStepToolEffect) -> ToolEffectRecord:
     )
 
 
-async def _snapshot_from_row(row: AIBuddyStepSnapshot, stored: dict[str, str]) -> ContinuableSnapshot:
+async def decode_snapshot(row: AIBuddyStepSnapshot, stored: dict[str, str]) -> ContinuableSnapshot:
     """
     将步骤快照记录转换为 SDK 快照
 
@@ -124,7 +134,7 @@ async def _snapshot_from_row(row: AIBuddyStepSnapshot, stored: dict[str, str]) -
         parent_run_id=row.parent_run_id,
         agent_name=row.agent_name,
         timestamp=row.snapshot_time,
-        state=row.state,
+        state=_SNAPSHOT_STATE.validate_python(row.state),
         idempotency_key=row.idempotency_key,
     )
 
@@ -149,11 +159,9 @@ class AIBuddyStepStore:
             run_metadata=dict(record.metadata),
             registration_id=record.registration_id,
         )
-        try:
-            async with async_db_session.begin() as db:
-                await ai_buddy_step_run_dao.create(db, row)
-        except IntegrityError as exc:
-            raise ValueError(f'run_id {record.run_id!r} is already in the store') from exc
+        async with async_db_session.begin() as db:
+            if not await ai_buddy_step_run_dao.create(db, row):
+                raise ValueError(f'run_id {record.run_id!r} is already in the store')
 
     @staticmethod
     async def get_run(*, run_id: str) -> RunRecord | None:
@@ -201,19 +209,12 @@ class AIBuddyStepStore:
             tool_call_id=event.tool_call_id,
             tool_name=event.tool_name,
             error=event.error,
-            event_metadata=dict(event.metadata),
+            # SDK 将运行元数据复制给每个事件，恢复快照只需随运行保存一次
+            event_metadata={key: value for key, value in event.metadata.items() if key != RECOVERY_PROPS_KEY},
             idempotency_key=event.idempotency_key,
         )
-        try:
-            async with async_db_session.begin() as db:
-                if event.idempotency_key and await ai_buddy_step_event_dao.get_by_key(
-                    db, event.run_id, event.idempotency_key
-                ):
-                    return
-                await ai_buddy_step_event_dao.create(db, row)
-        except IntegrityError:
-            if event.idempotency_key is None:
-                raise
+        async with async_db_session.begin() as db:
+            await ai_buddy_step_event_dao.create(db, row)
 
     @staticmethod
     async def list_events(*, run_id: str) -> list[StepEvent]:
@@ -252,28 +253,9 @@ class AIBuddyStepStore:
             agent_name=snapshot.agent_name,
             idempotency_key=snapshot.idempotency_key,
         )
-        try:
-            async with async_db_session.begin() as db:
-                if snapshot.idempotency_key and await ai_buddy_step_snapshot_dao.get_by_key(
-                    db, snapshot.run_id, snapshot.idempotency_key
-                ):
-                    return
-                existing = {item.sha256 for item in await ai_buddy_step_message_dao.get_by_sha256s(db, set(refs))}
-                for digest, content in dict(zip(refs, contents, strict=True)).items():
-                    if digest in existing:
-                        continue
-                    try:
-                        async with db.begin_nested():
-                            await ai_buddy_step_message_dao.create(
-                                db, AIBuddyStepMessage(sha256=digest, content=content)
-                            )
-                    except IntegrityError:
-                        # 并发写入了相同内容，无需重复保存
-                        continue
-                await ai_buddy_step_snapshot_dao.create(db, row)
-        except IntegrityError:
-            if snapshot.idempotency_key is None:
-                raise
+        async with async_db_session.begin() as db:
+            if await ai_buddy_step_snapshot_dao.create(db, row):
+                await ai_buddy_step_message_dao.create_missing(db, dict(zip(refs, contents, strict=True)))
 
     @staticmethod
     async def latest_snapshot(*, run_id: str, include_interrupted: bool = False) -> ContinuableSnapshot | None:
@@ -292,7 +274,7 @@ class AIBuddyStepStore:
                 item.sha256: item.content
                 for item in await ai_buddy_step_message_dao.get_by_sha256s(db, set(row.message_refs))
             }
-        return await _snapshot_from_row(row, stored)
+        return await decode_snapshot(row, stored)
 
     @staticmethod
     async def list_snapshots(*, run_id: str) -> list[ContinuableSnapshot]:
@@ -310,7 +292,7 @@ class AIBuddyStepStore:
                     db, {ref for row in rows for ref in row.message_refs}
                 )
             }
-        return [await _snapshot_from_row(row, stored) for row in rows]
+        return [await decode_snapshot(row, stored) for row in rows]
 
     @staticmethod
     async def record_tool_effect(record: ToolEffectRecord) -> None:

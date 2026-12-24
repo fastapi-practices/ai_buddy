@@ -2,12 +2,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import Select, and_, cast, false, func, literal_column, or_, select
+from sqlalchemy import Select, and_, cast, false, func, literal_column, or_, select, update
 from sqlalchemy.dialects.postgresql import TEXT
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.crud.helpers import orm_values
+from backend.plugin.ai_buddy.crud.helpers import created_model, orm_values
 from backend.plugin.ai_buddy.enums import AIBuddyMessageStatus
 from backend.plugin.ai_buddy.model import AIBuddyMessage
 from backend.plugin.ai_buddy.model.conversation import AIBuddyConversation
@@ -197,6 +198,27 @@ class CRUDAIBuddyMessage(CRUDPlus[AIBuddyMessage]):
         """
         return await self.select_models_order(db, 'id', 'asc', conversation_id=conversation_id, deleted=0)
 
+    async def get_export_messages(
+        self, db: AsyncSession, conversation_id: str, *, limit: int
+    ) -> Sequence[AIBuddyMessage]:
+        """
+        按上下文顺序读取可导出的消息，排除待生成消息并限制条数
+
+        :param db: 数据库会话
+        :param conversation_id: 对话 ID
+        :param limit: 包含溢出检测在内的查询上限
+        :return:
+        """
+        return await self.select_models_order(
+            db,
+            ['message_index', 'id'],
+            ['asc', 'asc'],
+            self.model.status != AIBuddyMessageStatus.pending,
+            conversation_id=conversation_id,
+            deleted=0,
+            limit=limit,
+        )
+
     async def get_all_by_message_index(self, db: AsyncSession, conversation_id: str) -> Sequence[AIBuddyMessage]:
         """
         按聊天上下文顺序获取对话所有消息
@@ -326,37 +348,78 @@ class CRUDAIBuddyMessage(CRUDPlus[AIBuddyMessage]):
         )
         return (rows[0].message_index if rows else -1) + 1
 
-    async def get_pending(self, db: AsyncSession, conversation_id: str) -> Sequence[AIBuddyMessage]:
+    async def interrupt_pending(self, db: AsyncSession, conversation_id: str) -> int:
         """
-        获取对话中未完成的生成消息
+        将指定对话仍待生成的消息标为中断
 
         :param db: 数据库会话
         :param conversation_id: 对话 ID
         :return:
         """
-        return await self.select_models(
+        return await self.update_model_by_column(
             db,
+            {'status': AIBuddyMessageStatus.interrupted},
+            allow_multiple=True,
             conversation_id=conversation_id,
             status=AIBuddyMessageStatus.pending,
             deleted=0,
         )
 
-    async def get_stale_pending(self, db: AsyncSession, before: datetime) -> Sequence[AIBuddyMessage]:
+    async def get_stale_pending(
+        self, db: AsyncSession, *, before: datetime, after_id: int, limit: int
+    ) -> Sequence[AIBuddyMessage]:
         """
-        获取超过指定时间仍未完成的生成消息
+        按主键游标读取一批静默消息，只加载巡检需要的字段
 
         :param db: 数据库会话
         :param before: 最后更新时间上限
+        :param after_id: 已扫描的消息 ID
+        :param limit: 批次大小
         :return:
         """
-        result = await db.scalars(
-            select(self.model).where(
+        return await self.select_models_order(
+            db,
+            'id',
+            'asc',
+            func.coalesce(self.model.updated_time, self.model.created_time) < before,
+            id__gt=after_id,
+            status=AIBuddyMessageStatus.pending,
+            deleted=0,
+            limit=limit,
+            load_options=[
+                load_only(
+                    self.model.id,
+                    self.model.conversation_id,
+                    self.model.role,
+                    self.model.turn_context,
+                    self.model.origin,
+                )
+            ],
+        )
+
+    async def interrupt_stale_pending(self, db: AsyncSession, *, message_ids: Sequence[int], before: datetime) -> int:
+        """
+        批量标记中断，写入时用最后更新时间再次排除巡检期间已恢复的消息
+
+        :param db: 数据库会话
+        :param message_ids: 本批消息 ID
+        :param before: 最后更新时间上限
+        :return:
+        """
+        if not message_ids:
+            return 0
+        stmt = (
+            update(self.model)
+            .where(
+                self.model.id.in_(message_ids),
                 self.model.status == AIBuddyMessageStatus.pending,
                 self.model.deleted == 0,
                 func.coalesce(self.model.updated_time, self.model.created_time) < before,
             )
+            .values(status=AIBuddyMessageStatus.interrupted)
         )
-        return result.all()
+        ids = await db.scalars(stmt.returning(self.model.id))
+        return len(ids.all())
 
     async def create(self, db: AsyncSession, obj: dict[str, Any]) -> AIBuddyMessage:
         """
@@ -368,7 +431,7 @@ class CRUDAIBuddyMessage(CRUDPlus[AIBuddyMessage]):
         """
         message = self.model(**obj)
         rows = await self.bulk_create_models(db, [orm_values(message)], flush=True)
-        return rows[0]
+        return created_model(rows)
 
     async def bulk_create(self, db: AsyncSession, objs: list[dict[str, Any]]) -> None:
         """

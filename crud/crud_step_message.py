@@ -1,11 +1,13 @@
 from collections.abc import Collection, Sequence
+from itertools import batched
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.crud.helpers import orm_values
 from backend.plugin.ai_buddy.model.step_message import AIBuddyStepMessage
+from backend.utils.timezone import timezone
 
 
 class CRUDAIBuddyStepMessage(CRUDPlus[AIBuddyStepMessage]):
@@ -19,20 +21,30 @@ class CRUDAIBuddyStepMessage(CRUDPlus[AIBuddyStepMessage]):
         :param sha256s: 消息摘要集合
         :return:
         """
-        if not sha256s:
-            return []
-        stmt = select(self.model).where(self.model.sha256.in_(sha256s))
-        return (await db.execute(stmt)).scalars().all()
+        messages = []
+        for batch in batched(sha256s, 200):
+            messages.extend(await self.select_models(db, sha256__in=batch))
+        return messages
 
-    async def create(self, db: AsyncSession, obj: AIBuddyStepMessage) -> None:
+    async def create_missing(self, db: AsyncSession, contents: dict[str, str]) -> None:
         """
-        保存消息内容
+        分批只查询已有摘要，插入缺失的消息内容时由唯一约束处理并发写入
 
         :param db: 数据库会话
-        :param obj: 消息内容
+        :param contents: 按摘要去重的消息内容
         :return:
         """
-        await self.bulk_create_models(db, [orm_values(obj)], flush=True)
+        created_time = timezone.now()
+        for batch in batched(sorted(contents), 200):
+            existing = set(await db.scalars(select(self.model.sha256).where(self.model.sha256.in_(batch))))
+            rows = [
+                {'sha256': digest, 'content': contents[digest], 'created_time': created_time}
+                for digest in batch
+                if digest not in existing
+            ]
+            if rows:
+                stmt = insert(self.model).on_conflict_do_nothing(index_elements=[self.model.sha256])
+                await db.execute(stmt, rows)
 
 
 ai_buddy_step_message_dao: CRUDAIBuddyStepMessage = CRUDAIBuddyStepMessage(AIBuddyStepMessage)

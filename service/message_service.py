@@ -30,6 +30,7 @@ from backend.plugin.ai_buddy.service.message_converter import (
     get_row_model_messages,
     is_user_message_row,
 )
+from backend.plugin.ai_buddy.service.permission_service import ai_buddy_permission_service
 from backend.plugin.ai_buddy.utils.plan_store import delete_conversation_plan
 from backend.plugin.ai_buddy.utils.turn_context import build_turn_context
 
@@ -67,6 +68,19 @@ class AIBuddyMessageService:
         session = None
         try:
             async with async_db_session() as db:
+                forwarded_props = await ai_buddy_permission_service.resolve_chat_policies(
+                    db=db,
+                    user_id=user_id,
+                    is_superuser=ctx.is_superuser,
+                    forwarded_props=forwarded_props,
+                )
+                run_context = replace(
+                    run_context,
+                    forwarded_props=forwarded_props,
+                    run_input=run_context.run_input.model_copy(
+                        update={'forwarded_props': forwarded_props.model_dump(mode='json')}
+                    ),
+                )
                 if forwarded_props.quote is not None and forwarded_props.quote.conversation_id is not None:
                     await ai_buddy_conversation_service.get_owned_conversation(
                         db=db, conversation_id=forwarded_props.quote.conversation_id, user_id=user_id

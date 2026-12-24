@@ -1,13 +1,11 @@
-from collections.abc import Sequence
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal, overload
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
 from backend.common.exception import errors
-from backend.common.log import log
 from backend.common.pagination import cursor_paging_data
 from backend.database.db import async_db_session, uuid4_str
 from backend.plugin.ai_buddy.agent.runs import (
@@ -221,13 +219,7 @@ class AIBuddyConversationService:
         """
         if await has_active_run(conversation_id):
             raise errors.ConflictError(msg='当前对话正在生成，请稍后再试')
-        pending_rows = await ai_buddy_message_dao.get_pending(db, conversation_id)
-        for row in pending_rows:
-            await ai_buddy_message_dao.update_pending(
-                db,
-                row.id,
-                {'status': AIBuddyMessageStatus.interrupted},
-            )
+        await ai_buddy_message_dao.interrupt_pending(db, conversation_id)
 
     @staticmethod
     async def reconcile_stale_pending(*, stale_after_seconds: int = 60) -> int:
@@ -237,55 +229,20 @@ class AIBuddyConversationService:
         :param stale_after_seconds: 最短静默秒数
         :return:
         """
+        from backend.plugin.ai_buddy.agent.durability.recovery import iter_stale_pending, load_recovery_contexts
+
         stale_before = timezone.now() - timedelta(seconds=stale_after_seconds)
-        async with async_db_session.begin() as db:
-            stale_rows = await ai_buddy_message_dao.get_stale_pending(db, stale_before)
-            rows_by_conversation: dict[str, list[int]] = {}
-            for row in stale_rows:
-                rows_by_conversation.setdefault(row.conversation_id, []).append(row.id)
-
         reconciled = 0
-        for conversation_id, message_ids in rows_by_conversation.items():
-            try:
-                if await has_active_run(conversation_id):
-                    continue
-                if await AIBuddyConversationService._has_recovery_snapshot(
-                    conversation_id=conversation_id, message_ids=message_ids
-                ):
-                    continue
+        async for messages in iter_stale_pending(before=stale_before):
+            contexts = await load_recovery_contexts(messages=messages)
+            recoverable = {context.conversation_id for context in contexts.values()}
+            message_ids = [row.id for row in messages if row.conversation_id not in recoverable]
+            if message_ids:
                 async with async_db_session.begin() as db:
-                    for message_id in message_ids:
-                        reconciled += await ai_buddy_message_dao.update_pending(
-                            db,
-                            message_id,
-                            {'status': AIBuddyMessageStatus.interrupted},
-                        )
-            except Exception as exc:
-                log.warning(f'收敛残留聊天消息失败 conversation_id={conversation_id}: {exc}')
+                    reconciled += await ai_buddy_message_dao.interrupt_stale_pending(
+                        db, message_ids=message_ids, before=stale_before
+                    )
         return reconciled
-
-    @staticmethod
-    async def _has_recovery_snapshot(*, conversation_id: str, message_ids: Sequence[int]) -> bool:
-        """
-        判断对话是否存在可续跑的步骤快照
-
-        :param conversation_id: 对话 ID
-        :param message_ids: 未完成的助手消息 ID
-        :return:
-        """
-        from backend.plugin.ai_buddy.agent.durability.config import durability_enabled, durability_recovery_enabled
-        from backend.plugin.ai_buddy.agent.durability.recovery import load_recovery_context
-
-        if not durability_enabled() or not durability_recovery_enabled():
-            return False
-        for message_id in message_ids:
-            context = await load_recovery_context(
-                conversation_id=conversation_id,
-                assistant_message_id=message_id,
-            )
-            if context is not None:
-                return True
-        return False
 
     async def stop_generation(
         self,
@@ -344,6 +301,23 @@ class AIBuddyConversationService:
             must_exist=True,
         )
         return await attach_event_stream(conversation_id=conversation_id, after_id=after_id or '0-0')
+
+    @overload
+    @staticmethod
+    async def get_owned_conversation(
+        *,
+        db: AsyncSession,
+        conversation_id: str,
+        user_id: int,
+        must_exist: Literal[True] = True,
+        for_update: bool = False,
+    ) -> AIBuddyConversation: ...
+
+    @overload
+    @staticmethod
+    async def get_owned_conversation(
+        *, db: AsyncSession, conversation_id: str, user_id: int, must_exist: bool, for_update: bool = False
+    ) -> AIBuddyConversation | None: ...
 
     @staticmethod
     async def get_owned_conversation(
@@ -882,7 +856,7 @@ class AIBuddyConversationService:
                         'origin': row.origin,
                         'turn_context': (
                             {**(row.turn_context or {}), 'branch': branch}
-                            if branch is not None and row.id == branch_anchor.id
+                            if branch_anchor is not None and row.id == branch_anchor.id
                             else row.turn_context
                         ),
                         'status': row.status,
@@ -898,25 +872,29 @@ class AIBuddyConversationService:
             )
             forked_rows = await ai_buddy_message_dao.get_all_by_message_index(db, new_conversation_id)
             index_to_new_id = {row.message_index: row.id for row in forked_rows}
-            error_rows = await ai_buddy_message_error_dao.get_all_by_message_ids(db, [row.id for row in copied_rows])
-            for error in error_rows:
-                source_index = next(
-                    (row.message_index for row in copied_rows if row.id == error.message_id),
-                    None,
-                )
-                new_message_id = index_to_new_id.get(source_index) if source_index is not None else None
-                if new_message_id is None:
-                    continue
-                await ai_buddy_message_error_dao.create(
-                    db,
+            copied_ids = {
+                row.id: index_to_new_id[row.message_index]
+                for row in copied_rows
+                if row.message_index in index_to_new_id
+            }
+            error_rows = await ai_buddy_message_error_dao.get_all_by_message_ids(db, list(copied_ids))
+            await ai_buddy_message_error_dao.bulk_create(
+                db,
+                [
                     {
-                        'message_id': new_message_id,
+                        'message_id': copied_ids[error.message_id],
                         'conversation_id': new_conversation_id,
                         'message': error.message,
                         'detail': error.detail,
-                    },
-                )
-        if branch is not None and not any(row.id == branch_anchor.id for row in copied_rows):
+                    }
+                    for error in error_rows
+                ],
+            )
+        if (
+            boundary is not None
+            and branch_anchor is not None
+            and not any(row.id == branch_anchor.id for row in copied_rows)
+        ):
             await ai_buddy_message_dao.create(
                 db,
                 {
