@@ -1,9 +1,11 @@
 from collections.abc import Sequence
+from contextlib import closing
+from typing import Literal
 
 from office_oxide import Document
 from pydantic_ai.messages import BinaryContent, ModelMessage, ModelRequest, UserPromptPart
 
-_OFFICE_FORMATS = {
+_OFFICE_FORMATS: dict[str, Literal['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt']] = {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
@@ -31,7 +33,7 @@ def office_to_markdown(data: bytes, media_type: str) -> str:
     :param media_type: 媒体类型
     :return:
     """
-    with Document.from_bytes(data, _OFFICE_FORMATS[media_type]) as document:
+    with closing(Document.from_bytes(data, _OFFICE_FORMATS[media_type])) as document:
         return document.to_markdown()
 
 

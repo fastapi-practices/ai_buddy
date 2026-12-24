@@ -1,3 +1,5 @@
+from dataclasses import field
+
 import sqlalchemy as sa
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -37,3 +39,6 @@ class AIBuddyKnowledge(Base):
     source_size: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='原始文件字节数')
     provider_id: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='向量化供应商 ID')
     model_id: Mapped[str | None] = mapped_column(sa.String(512), default=None, comment='向量化模型 ID')
+
+    # 从对象存储加载的正文，不映射数据库列
+    content: str = field(init=False, default='', repr=False, compare=False)

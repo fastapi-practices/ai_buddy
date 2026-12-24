@@ -1,6 +1,8 @@
+import asyncio
+
 from collections.abc import Sequence
 from datetime import timedelta
-from itertools import batched
+from itertools import batched, starmap
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +22,7 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyObjectState,
     AIBuddyQueryLimit,
 )
+from backend.plugin.ai_buddy.model.knowledge import AIBuddyKnowledge
 from backend.plugin.ai_buddy.model.object import AIBuddyObject
 from backend.plugin.ai_buddy.model.object_audit import AIBuddyObjectAudit
 from backend.plugin.ai_buddy.schema.object import (
@@ -28,10 +31,12 @@ from backend.plugin.ai_buddy.schema.object import (
     GetAIBuddyObjectGarbageCollectDetail,
 )
 from backend.plugin.s3.crud.crud_storage import s3_storage_dao
-from backend.plugin.s3.utils.file_ops import delete_object, get_operator, remove_prefix
+from backend.plugin.s3.utils.file_ops import delete_object, get_bytes, get_operator, remove_prefix
+from backend.plugin.s3.utils.text_store import require_storage
 from backend.utils.timezone import timezone
 
 _OBJECT_BATCH_SIZE = 200
+_TEXT_READ_CONCURRENCY = 8
 # 没有持有者的临时对象保留更短，其余使用 AI_BUDDY_OBJECT_GC_GRACE_HOURS
 _RETENTION_HOURS = {'tool_output': 6, 'attachment': 24}
 
@@ -90,6 +95,34 @@ class AIBuddyObjectService:
         await ai_buddy_object_audit_dao.create(
             db, AIBuddyObjectAudit(object_id=object_id, action=action.value, actor_id=actor_id, detail=detail)
         )
+
+    @staticmethod
+    async def read_texts(*, db: AsyncSession, targets: Sequence[tuple[int | None, str | None]]) -> list[str]:
+        """按批加载存储配置，限制并发读取正文的数量，按请求顺序返回内容"""
+        ids = {storage_id for storage_id, _ in targets if storage_id is not None}
+        storages = {}
+        for batch in batched(sorted(ids), _OBJECT_BATCH_SIZE):
+            rows = await s3_storage_dao.select_models(db, id__in=list(batch), deleted=0)
+            storages.update({storage.id: storage for storage in rows})
+        default = await require_storage(db=db) if any(pk is None for pk, _ in targets) else None
+
+        async def read(storage_id: int | None, key: str | None) -> str:
+            if not key:
+                raise errors.NotFoundError(msg='正文对象不存在')
+            storage = default if storage_id is None else storages.get(storage_id)
+            if storage is None:
+                raise errors.NotFoundError(msg='S3 存储不存在')
+            try:
+                return (await get_bytes(storage, key)).decode()
+            except errors.RequestError:
+                raise
+            except Exception as exc:
+                raise errors.NotFoundError(msg='对象不存在') from exc
+
+        result = []
+        for group in batched(targets, _TEXT_READ_CONCURRENCY):
+            result.extend(await asyncio.gather(*starmap(read, group)))
+        return result
 
     @staticmethod
     async def _register_objects(
@@ -219,22 +252,25 @@ class AIBuddyObjectService:
         locked = await ai_buddy_object_dao.get_for_update(db, obj.id)
         if locked is None:
             raise errors.NotFoundError(msg='对象不存在')
-        await self._add_references(db=db, objects=[locked], owner_type=owner_type, owner_id=owner_id, actor_id=actor_id)
+        await self._add_references(
+            db=db, objects=[locked], owners={locked.id: (owner_type, owner_id)}, actor_id=actor_id
+        )
 
     @staticmethod
     async def _add_references(
-        *, db: AsyncSession, objects: Sequence[AIBuddyObject], owner_type: str, owner_id: str, actor_id: int | None
+        *, db: AsyncSession, objects: Sequence[AIBuddyObject], owners: dict[int, tuple[str, str]], actor_id: int | None
     ) -> None:
         """给已锁定的对象批量登记引用，同一持有者重复登记时不重复审计"""
         if any(obj.state == AIBuddyObjectState.deleted.value for obj in objects):
             raise errors.ConflictError(msg='对象已被物理删除，无法再引用')
         ids = [obj.id for obj in objects]
-        added = await ai_buddy_object_ref_dao.add_by_owner(db, object_ids=ids, owner_type=owner_type, owner_id=owner_id)
+        added = await ai_buddy_object_ref_dao.add_by_owner(db, owners=owners)
         counts = await ai_buddy_object_ref_dao.get_counts(db, ids)
         audits = []
         for obj in objects:
             obj.ref_count = counts[obj.id]
             if obj.id in added:
+                owner_type, owner_id = owners[obj.id]
                 audits.append(
                     AIBuddyObjectAudit(
                         object_id=obj.id,
@@ -265,7 +301,10 @@ class AIBuddyObjectService:
                 db, location=AIBuddyObjectLocation.s3.value, keys=batch, user_id=user_id
             )
             await self._add_references(
-                db=db, objects=objects, owner_type='conversation', owner_id=conversation_id, actor_id=user_id
+                db=db,
+                objects=objects,
+                owners={obj.id: ('conversation', conversation_id) for obj in objects},
+                actor_id=user_id,
             )
 
     @staticmethod
@@ -305,8 +344,51 @@ class AIBuddyObjectService:
             ]
             stored = await self._register_objects(db=db, user_id=user_id, storage_id=storage_id, objects=objects)
             await self._add_references(
-                db=db, objects=stored, owner_type='conversation', owner_id=conversation_id, actor_id=user_id
+                db=db,
+                objects=stored,
+                owners={obj.id: ('conversation', conversation_id) for obj in stored},
+                actor_id=user_id,
             )
+
+    async def sync_knowledge_references(
+        self, *, db: AsyncSession, documents: Sequence[AIBuddyKnowledge], released: bool
+    ) -> None:
+        """按用户和存储批量同步知识正文、原始文件及各自的文档引用"""
+        groups: dict[tuple[int, int], dict[str, tuple[AIBuddyObject, str, str]]] = {}
+        for row in documents:
+            size = None if released else len(row.content.encode())
+            for owner_type, key, storage_id, length, mime_type in (
+                ('knowledge', row.object_key, row.storage_id, size, 'text/plain'),
+                (
+                    'knowledge_source',
+                    row.source_object_key,
+                    row.source_storage_id,
+                    row.source_size,
+                    row.source_mime_type,
+                ),
+            ):
+                if not key or storage_id is None:
+                    continue
+                obj = AIBuddyObject(
+                    user_id=row.user_id,
+                    kind=AIBuddyObjectKind.knowledge.value,
+                    location=AIBuddyObjectLocation.s3.value,
+                    object_key=key,
+                    storage_id=storage_id,
+                    size=length,
+                    mime_type=mime_type,
+                )
+                groups.setdefault((row.user_id, storage_id), {})[key] = (obj, owner_type, str(row.id))
+        for (user_id, storage_id), entries in sorted(groups.items()):
+            for keys in batched(sorted(entries), _OBJECT_BATCH_SIZE):
+                stored = await self._register_objects(
+                    db=db, user_id=user_id, storage_id=storage_id, objects=[entries[key][0] for key in keys]
+                )
+                owners = {obj.id: entries[obj.object_key][1:] for obj in stored}
+                if released:
+                    await self._release_references(db=db, objects=stored, owners=owners, actor_id=None)
+                else:
+                    await self._add_references(db=db, objects=stored, owners=owners, actor_id=None)
 
     async def remove_reference(
         self, *, db: AsyncSession, obj: AIBuddyObject, owner_type: str, owner_id: str, actor_id: int | None
@@ -315,7 +397,7 @@ class AIBuddyObjectService:
         locked = await ai_buddy_object_dao.get_for_update(db, obj.id)
         if locked is not None:
             await self._release_references(
-                db=db, objects=[locked], owner_type=owner_type, owner_id=owner_id, actor_id=actor_id
+                db=db, objects=[locked], owners={locked.id: (owner_type, owner_id)}, actor_id=actor_id
             )
 
     async def release_owner(self, *, db: AsyncSession, owner_type: str, owner_id: str, actor_id: int | None) -> int:
@@ -328,7 +410,7 @@ class AIBuddyObjectService:
             if not objects:
                 return released
             released += await self._release_references(
-                db=db, objects=objects, owner_type=owner_type, owner_id=owner_id, actor_id=actor_id
+                db=db, objects=objects, owners={obj.id: (owner_type, owner_id) for obj in objects}, actor_id=actor_id
             )
             if len(objects) < _OBJECT_BATCH_SIZE:
                 return released
@@ -338,20 +420,18 @@ class AIBuddyObjectService:
         *,
         db: AsyncSession,
         objects: Sequence[AIBuddyObject],
-        owner_type: str,
-        owner_id: str,
+        owners: dict[int, tuple[str, str]],
         actor_id: int | None,
     ) -> int:
         """释放已锁定对象的引用，计数归零后进入删除宽限期"""
         ids = [obj.id for obj in objects]
-        removed = await ai_buddy_object_ref_dao.delete_by_owner(
-            db, object_ids=ids, owner_type=owner_type, owner_id=owner_id
-        )
+        removed = await ai_buddy_object_ref_dao.delete_by_owner(db, owners=owners)
         counts = await ai_buddy_object_ref_dao.get_counts(db, ids)
         audits = []
         now = timezone.now()
         for obj in objects:
             if obj.id in removed:
+                owner_type, owner_id = owners[obj.id]
                 audits.append(
                     AIBuddyObjectAudit(
                         object_id=obj.id,

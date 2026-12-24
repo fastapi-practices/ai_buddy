@@ -3,6 +3,8 @@ import re
 from hashlib import sha256
 from pathlib import Path
 
+from backend.common.exception import errors
+
 
 def build_object_key(*, user_id: int, kind: str, pk: int) -> str:
     """
@@ -50,7 +52,7 @@ def build_skill_key(*, pk: int) -> str:
     return f'ai_buddy/skills/{pk}'
 
 
-def skill_markdown_key(object_key: str | None) -> str | None:
+def skill_markdown_key(object_key: str | None) -> str:
     """
     解析技能 SKILL.md 对象键
 
@@ -58,5 +60,5 @@ def skill_markdown_key(object_key: str | None) -> str | None:
     :return:
     """
     if not object_key:
-        return None
+        raise errors.NotFoundError(msg='技能正文不存在')
     return f'{object_key.rstrip("/")}/SKILL.md'

@@ -64,16 +64,15 @@ class AIBuddyKnowledgeBaseService:
         paddleocr_cache_dir = await run_in_threadpool(paddleocr_models_dir)
 
         return GetAIBuddyOnnxCatalogDetail(
-            embedding=[GetAIBuddyOnnxOptionDetail(**item) for item in embedding],
-            ocr=[GetAIBuddyOnnxOptionDetail(**item) for item in ocr],
-            paddleocr=[GetAIBuddyOnnxOptionDetail(**item) for item in paddleocr],
+            embedding=[GetAIBuddyOnnxOptionDetail.model_validate(item) for item in embedding],
+            ocr=[GetAIBuddyOnnxOptionDetail.model_validate(item) for item in ocr],
+            paddleocr=[GetAIBuddyOnnxOptionDetail.model_validate(item) for item in paddleocr],
             cache_dir=str(cache_dir),
             ocr_cache_dir=str(ocr_cache_dir),
             paddleocr_cache_dir=str(paddleocr_cache_dir),
         )
 
-    @staticmethod
-    async def download_onnx_model(*, model_id: str, is_superuser: bool) -> GetAIBuddyOnnxDownloadStatusDetail:
+    async def download_onnx_model(self, *, model_id: str, is_superuser: bool) -> GetAIBuddyOnnxDownloadStatusDetail:
         """
         调度本地 ONNX 向量模型下载
 
@@ -81,18 +80,17 @@ class AIBuddyKnowledgeBaseService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        AIBuddyKnowledgeBaseService._ensure_model_download_permission(is_superuser=is_superuser)
+        self._ensure_model_download_permission(is_superuser=is_superuser)
         data = await run_in_threadpool(start_onnx_download, model_id)
-        return GetAIBuddyOnnxDownloadStatusDetail(**data)
+        return GetAIBuddyOnnxDownloadStatusDetail.model_validate(data)
 
     @staticmethod
     async def get_onnx_download_status() -> GetAIBuddyOnnxDownloadStatusDetail:
         """获取本地 ONNX 向量模型下载状态"""
         data = await run_in_threadpool(get_onnx_download_status)
-        return GetAIBuddyOnnxDownloadStatusDetail(**data)
+        return GetAIBuddyOnnxDownloadStatusDetail.model_validate(data)
 
-    @staticmethod
-    async def download_ocr_onnx_model(*, model_id: str, is_superuser: bool) -> GetAIBuddyOnnxDownloadStatusDetail:
+    async def download_ocr_onnx_model(self, *, model_id: str, is_superuser: bool) -> GetAIBuddyOnnxDownloadStatusDetail:
         """
         调度本地 ONNX OCR 模型下载
 
@@ -100,18 +98,19 @@ class AIBuddyKnowledgeBaseService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        AIBuddyKnowledgeBaseService._ensure_model_download_permission(is_superuser=is_superuser)
+        self._ensure_model_download_permission(is_superuser=is_superuser)
         data = await run_in_threadpool(start_ocr_onnx_download, model_id)
-        return GetAIBuddyOnnxDownloadStatusDetail(**data)
+        return GetAIBuddyOnnxDownloadStatusDetail.model_validate(data)
 
     @staticmethod
     async def get_ocr_onnx_download_status() -> GetAIBuddyOnnxDownloadStatusDetail:
         """获取本地 ONNX OCR 模型下载状态"""
         data = await run_in_threadpool(get_ocr_onnx_download_status)
-        return GetAIBuddyOnnxDownloadStatusDetail(**data)
+        return GetAIBuddyOnnxDownloadStatusDetail.model_validate(data)
 
-    @staticmethod
-    async def download_paddleocr_model(*, model_id: str, is_superuser: bool) -> GetAIBuddyOnnxDownloadStatusDetail:
+    async def download_paddleocr_model(
+        self, *, model_id: str, is_superuser: bool
+    ) -> GetAIBuddyOnnxDownloadStatusDetail:
         """
         调度本机 PaddleOCR 模型下载
 
@@ -119,15 +118,15 @@ class AIBuddyKnowledgeBaseService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        AIBuddyKnowledgeBaseService._ensure_model_download_permission(is_superuser=is_superuser)
+        self._ensure_model_download_permission(is_superuser=is_superuser)
         data = await run_in_threadpool(start_paddleocr_download, model_id)
-        return GetAIBuddyOnnxDownloadStatusDetail(**data)
+        return GetAIBuddyOnnxDownloadStatusDetail.model_validate(data)
 
     @staticmethod
     async def get_paddleocr_download_status() -> GetAIBuddyOnnxDownloadStatusDetail:
         """获取本机 PaddleOCR 模型下载状态"""
         data = await run_in_threadpool(get_paddleocr_download_status)
-        return GetAIBuddyOnnxDownloadStatusDetail(**data)
+        return GetAIBuddyOnnxDownloadStatusDetail.model_validate(data)
 
     @staticmethod
     async def get_all(*, db: AsyncSession, user_id: int) -> Sequence[AIBuddyKnowledgeBase]:
@@ -273,15 +272,12 @@ class AIBuddyKnowledgeBaseService:
         if knowledge_base.user_id == SYSTEM_OWNER_USER_ID and not is_superuser:
             raise errors.ForbiddenError(msg='系统内置知识库不允许删除')
 
-        documents = await ai_buddy_knowledge_dao.get_all(db, pk)
-        for document in documents:
-            await ai_buddy_knowledge_service.delete(db=db, pk=document.id)
+        while documents := await ai_buddy_knowledge_dao.get_by_base_for_delete(db, pk):
+            await ai_buddy_knowledge_service.delete_documents(db=db, documents=documents)
         return await ai_buddy_knowledge_base_dao.delete(db, pk)
 
     @staticmethod
-    def _normalize(
-        *, obj: CreateAIBuddyKnowledgeBaseParam | UpdateAIBuddyKnowledgeBaseParam
-    ) -> CreateAIBuddyKnowledgeBaseParam | UpdateAIBuddyKnowledgeBaseParam:
+    def _normalize[T: CreateAIBuddyKnowledgeBaseParam | UpdateAIBuddyKnowledgeBaseParam](*, obj: T) -> T:
         """
         规范化知识库字段
 

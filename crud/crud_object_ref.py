@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
@@ -23,11 +23,9 @@ class CRUDAIBuddyObjectRef(CRUDPlus[AIBuddyObjectRef]):
         )
         return dict((await db.execute(stmt)).tuples().all())
 
-    async def add_by_owner(
-        self, db: AsyncSession, *, object_ids: Sequence[int], owner_type: str, owner_id: str
-    ) -> set[int]:
+    async def add_by_owner(self, db: AsyncSession, *, owners: dict[int, tuple[str, str]]) -> set[int]:
         """按引用唯一约束去重，仅返回本次实际新增引用的对象 ID"""
-        if not object_ids:
+        if not owners:
             return set()
         stmt = (
             insert(self.model)
@@ -35,22 +33,21 @@ class CRUDAIBuddyObjectRef(CRUDPlus[AIBuddyObjectRef]):
             .returning(self.model.object_id)
         )
         rows = [
-            orm_values(AIBuddyObjectRef(object_id=pk, owner_type=owner_type, owner_id=owner_id)) for pk in object_ids
+            orm_values(AIBuddyObjectRef(object_id=pk, owner_type=owner_type, owner_id=owner_id))
+            for pk, (owner_type, owner_id) in owners.items()
         ]
         return set(await db.scalars(stmt, rows))
 
-    async def delete_by_owner(
-        self, db: AsyncSession, *, object_ids: Sequence[int], owner_type: str, owner_id: str
-    ) -> set[int]:
+    async def delete_by_owner(self, db: AsyncSession, *, owners: dict[int, tuple[str, str]]) -> set[int]:
         """删除指定引用方的当前批次引用，返回实际移除的对象 ID 用于审计"""
-        if not object_ids:
+        if not owners:
             return set()
         stmt = (
             delete(self.model)
             .where(
-                self.model.object_id.in_(object_ids),
-                self.model.owner_type == owner_type,
-                self.model.owner_id == owner_id,
+                tuple_(self.model.object_id, self.model.owner_type, self.model.owner_id).in_([
+                    (pk, kind, value) for pk, (kind, value) in owners.items()
+                ]),
                 self.model.deleted == 0,
             )
             .returning(self.model.object_id)

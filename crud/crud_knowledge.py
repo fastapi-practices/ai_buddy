@@ -1,7 +1,8 @@
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from typing import Any
 
-from sqlalchemy import Select
+from sqlalchemy import Select, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 from starlette_context import context, request_cycle_context
@@ -11,6 +12,7 @@ from backend.plugin.ai_buddy.crud.crud_knowledge_base import ai_buddy_knowledge_
 from backend.plugin.ai_buddy.model import AIBuddyKnowledge, AIBuddyKnowledgeBase
 from backend.plugin.ai_buddy.schema.knowledge import CreateAIBuddyKnowledgeParam
 from backend.plugin.ai_buddy.utils.ownership import visible_owner_ids
+from backend.plugin.s3.model import S3Storage
 from backend.utils.timezone import timezone
 
 
@@ -52,40 +54,45 @@ class CRUDAIBuddyKnowledge(CRUDPlus[AIBuddyKnowledge]):
         :param knowledge_base_id: 知识库 ID
         :return:
         """
-        filters = {'deleted': 0}
+        filters: dict[str, Any] = {'deleted': 0}
         if title is not None:
             filters['title__ilike'] = f'%{title}%'
         if knowledge_base_id is not None:
             filters['knowledge_base_id'] = knowledge_base_id
         return await self.select_order('id', 'desc', **filters)
 
-    async def get_all(
+    async def get_reindex_page(
         self,
         db: AsyncSession,
-        knowledge_base_id: int | None = None,
         *,
-        default_only: bool = False,
-    ) -> Sequence[AIBuddyKnowledge]:
+        knowledge_base_id: int | None,
+        default_only: bool,
+        before_id: int | None,
+        limit: int,
+    ) -> Sequence[tuple[AIBuddyKnowledge, AIBuddyKnowledgeBase, S3Storage | None]]:
         """
-        获取知识文档，不限制归属，供索引重建及内部删除使用
+        按主键倒序分批获取重建索引的文档、所属知识库和正文存储
 
         :param db: 数据库会话
         :param knowledge_base_id: 知识库 ID
         :param default_only: 是否仅查询继承全局向量配置的知识库文档
+        :param before_id: 上一批最后一条文档 ID
+        :param limit: 批次大小
         :return:
         """
-        filters: dict[str, object] = {'deleted': 0}
-        if knowledge_base_id is not None:
-            filters['knowledge_base_id'] = knowledge_base_id
-        if not default_only:
-            return await self.select_models_order(db, 'id', 'desc', **filters)
-        statement = await self.select_order('id', 'desc', **filters)
-        statement = statement.join(AIBuddyKnowledgeBase, self.model.knowledge_base_id == AIBuddyKnowledgeBase.id).where(
-            AIBuddyKnowledgeBase.deleted == 0,
-            AIBuddyKnowledgeBase.provider_id.is_(None),
-            AIBuddyKnowledgeBase.model_id.is_(None),
+        stmt = (
+            select(self.model, AIBuddyKnowledgeBase, S3Storage)
+            .join(AIBuddyKnowledgeBase, self.model.knowledge_base_id == AIBuddyKnowledgeBase.id)
+            .outerjoin(S3Storage, and_(self.model.storage_id == S3Storage.id, S3Storage.deleted == 0))
+            .where(self.model.deleted == 0, AIBuddyKnowledgeBase.deleted == 0)
         )
-        return (await db.scalars(statement)).all()
+        if knowledge_base_id is not None:
+            stmt = stmt.where(self.model.knowledge_base_id == knowledge_base_id)
+        if default_only:
+            stmt = stmt.where(AIBuddyKnowledgeBase.provider_id.is_(None), AIBuddyKnowledgeBase.model_id.is_(None))
+        if before_id is not None:
+            stmt = stmt.where(self.model.id < before_id)
+        return (await db.execute(stmt.order_by(self.model.id.desc()).limit(limit))).tuples().all()
 
     async def get_visible_select(
         self,
@@ -162,33 +169,41 @@ class CRUDAIBuddyKnowledge(CRUDPlus[AIBuddyKnowledge]):
         )
         return (await db.scalars(statement.execution_options(populate_existing=True))).all()
 
-    async def create(self, db: AsyncSession, user_id: int, obj: CreateAIBuddyKnowledgeParam) -> AIBuddyKnowledge:
+    async def create_many(
+        self, db: AsyncSession, user_id: int, objs: list[CreateAIBuddyKnowledgeParam]
+    ) -> Sequence[AIBuddyKnowledge]:
+        """按上传顺序创建一批知识，刷新主键供正文与源文件定位"""
+        return await self.create_models(db, objs, user_id=user_id, flush=True)
+
+    async def get_by_base_for_delete(self, db: AsyncSession, knowledge_base_id: int) -> Sequence[AIBuddyKnowledge]:
         """
-        创建知识
+        每次只读取指定知识库尚未删除的一批文档
 
         :param db: 数据库会话
-        :param user_id: 上传用户 ID
-        :param obj: 创建知识参数
+        :param knowledge_base_id: 知识库 ID
         :return:
         """
-        return await self.create_model(db, obj, user_id=user_id, flush=True)
+        return await self.select_models_order(db, 'id', 'asc', knowledge_base_id=knowledge_base_id, deleted=0, limit=50)
 
-    async def delete(self, db: AsyncSession, pk: int) -> int:
+    async def delete(self, db: AsyncSession, pks: Sequence[int]) -> int:
         """
-        删除知识
+        批量删除当前批次的知识
 
         :param db: 数据库会话
-        :param pk: 知识 ID
+        :param pks: 知识 ID 列表
         :return:
         """
+        if not pks:
+            return 0
         return await self.delete_model_by_column(
             db,
+            allow_multiple=True,
             logical_deletion=True,
             deleted_flag_column='deleted',
             deleted_flag_value=self.model.id,
             deleted_at_column='deleted_time',
             deleted_at_factory=timezone.now(),
-            id=pk,
+            id__in=pks,
             deleted=0,
         )
 

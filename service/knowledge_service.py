@@ -1,6 +1,7 @@
 import asyncio
 
 from collections.abc import Callable, Mapping, Sequence
+from itertools import batched
 from typing import Any
 
 import httpx
@@ -26,12 +27,11 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyChatGenerationType,
     AIBuddyModelKind,
     AIBuddyModelModality,
-    AIBuddyObjectKind,
     AIBuddyOcrBackend,
     AIBuddyProviderType,
     AIBuddyUsageSource,
 )
-from backend.plugin.ai_buddy.model import AIBuddyKnowledge
+from backend.plugin.ai_buddy.model import AIBuddyKnowledge, AIBuddyKnowledgeBase, AIBuddyModel, AIBuddyProvider
 from backend.plugin.ai_buddy.provider.base import normalize_provider_api_host
 from backend.plugin.ai_buddy.provider.openai import embed_openai_documents
 from backend.plugin.ai_buddy.provider.registry import get_provider_adapter
@@ -53,7 +53,7 @@ from backend.plugin.ai_buddy.utils.knowledge_parser import parse_knowledge_uploa
 from backend.plugin.ai_buddy.utils.model_catalog import require_model_kind
 from backend.plugin.ai_buddy.utils.object_key import build_knowledge_key, build_knowledge_source_key
 from backend.plugin.ai_buddy.utils.onnx_embed import embed_onnx_texts, require_onnx_model_downloaded
-from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
+from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID, is_visible_owner
 from backend.plugin.ai_buddy.utils.qdrant_store import (
     delete_knowledge_points,
     knowledge_collection_name,
@@ -63,7 +63,10 @@ from backend.plugin.ai_buddy.utils.qdrant_store import (
 )
 from backend.plugin.ai_buddy.utils.text_vector import split_chunks
 from backend.plugin.s3.service.file_service import s3_file_service
-from backend.plugin.s3.utils.text_store import read_text, require_storage, write_bytes, write_text
+from backend.plugin.s3.utils.file_ops import get_bytes, normalize_object_key, put_bytes
+from backend.plugin.s3.utils.text_store import read_text, require_storage
+
+_INDEX_BATCH_SIZE = 32
 
 
 async def _require_knowledge_base(
@@ -110,8 +113,8 @@ async def _run_ocr_in_thread(
 class AIBuddyKnowledgeService:
     """AI 知识服务类"""
 
-    @staticmethod
     async def resolve_embed_binding(
+        self,
         *,
         db: AsyncSession,
         user_id: int,
@@ -130,8 +133,6 @@ class AIBuddyKnowledgeService:
         selected_model = (model_id or '').strip() or None
         if provider_id is None and selected_model:
             return None, await run_blocking_io(require_onnx_model_downloaded, selected_model)
-        if (provider_id is None) != (selected_model is None):
-            raise errors.RequestError(msg='向量化供应商和模型需要同时指定')
         if provider_id is None:
             if settings.AI_BUDDY_EMBEDDING_BACKEND == 'onnx':
                 return None, await run_blocking_io(
@@ -144,18 +145,78 @@ class AIBuddyKnowledgeService:
             if default is None:
                 raise errors.RequestError(msg='请先配置默认向量模型')
             return default.provider_id, default.model_id
-        provider = await ai_buddy_provider_dao.get_visible(db, provider_id, user_id)
-        if not provider:
+        if selected_model is None:
+            raise errors.RequestError(msg='向量化供应商和模型需要同时指定')
+        provider = await ai_buddy_provider_dao.get(db, provider_id)
+        model = await ai_buddy_model_dao.get_by_model_and_provider(db, selected_model, provider_id)
+        self._validate_embedding_model(user_id=user_id, provider=provider, model=model)
+        return provider_id, selected_model
+
+    @staticmethod
+    def _validate_embedding_model(
+        *, user_id: int, provider: AIBuddyProvider | None, model: AIBuddyModel | None
+    ) -> None:
+        """
+        校验知识库所属用户对向量模型的访问权限和模型可用性
+
+        :param user_id: 知识库所属用户 ID
+        :param provider: 供应商
+        :param model: 向量模型
+        :return:
+        """
+        if provider is None or not is_visible_owner(owner_id=provider.user_id, user_id=user_id):
             raise errors.NotFoundError(msg='向量化供应商不存在')
         if not provider.status:
             raise errors.RequestError(msg='向量化供应商已停用')
-        model = await ai_buddy_model_dao.get_by_model_and_provider(db, selected_model, provider_id)
-        if not model:
+        if model is None:
             raise errors.NotFoundError(msg='向量化模型不存在')
         if not model.status:
             raise errors.RequestError(msg='向量化模型已停用')
         require_model_kind(model, AIBuddyModelKind.embedding, msg='向量化请选择向量模型')
-        return provider_id, selected_model
+
+    async def _get_reindex_bindings(
+        self, *, db: AsyncSession, bases: dict[int, AIBuddyKnowledgeBase]
+    ) -> dict[int, tuple[AIBuddyProvider | None, str | None]]:
+        """
+        按本批知识库合并重复的默认模型、本地模型和远程模型查询
+
+        :param db: 数据库会话
+        :param bases: 按 ID 去重的知识库
+        :return:
+        """
+        inherited = {}
+        bindings = {}
+        for pk, base in bases.items():
+            model_id = (base.model_id or '').strip() or None
+            if base.provider_id is None:
+                if model_id not in inherited:
+                    inherited[model_id] = await self.resolve_embed_binding(
+                        db=db, user_id=base.user_id, provider_id=None, model_id=model_id
+                    )
+                bindings[pk] = inherited[model_id]
+            elif model_id:
+                bindings[pk] = (base.provider_id, model_id)
+            else:
+                raise errors.RequestError(msg='向量化供应商和模型需要同时指定')
+
+        remote = {(pid, mid) for pid, mid in bindings.values() if pid is not None and mid is not None}
+        providers = {}
+        if remote:
+            providers = {
+                row.id: row for row in await ai_buddy_provider_dao.get_by_ids(db, list({pid for pid, _ in remote}))
+            }
+        models = await ai_buddy_model_dao.get_by_bindings(db, remote)
+        result = {}
+        for pk, (provider_id, model_id) in bindings.items():
+            provider = providers.get(provider_id) if provider_id is not None else None
+            if bases[pk].provider_id is not None:
+                self._validate_embedding_model(
+                    user_id=bases[pk].user_id, provider=provider, model=models.get((provider_id, model_id))
+                )
+            if provider_id is not None and provider is None:
+                raise errors.RequestError(msg='向量化供应商不可用')
+            result[pk] = provider, model_id
+        return result
 
     @staticmethod
     async def _embed_texts(  # ruff: ignore[complex-structure]
@@ -164,6 +225,7 @@ class AIBuddyKnowledgeService:
         texts: Sequence[str],
         provider_id: int | None,
         model_id: str | None,
+        provider: AIBuddyProvider | None = None,
     ) -> list[list[float]]:
         """
         用指定供应商模型生成文本向量
@@ -172,6 +234,7 @@ class AIBuddyKnowledgeService:
         :param texts: 文本列表
         :param provider_id: 供应商 ID
         :param model_id: 模型 ID
+        :param provider: 批量重建时预先加载的供应商
         :return:
         """
         if not texts:
@@ -180,7 +243,8 @@ class AIBuddyKnowledgeService:
             return await run_blocking_compute(embed_onnx_texts, model_id or '', texts)
         if not model_id:
             raise errors.RequestError(msg='请先配置默认向量模型')
-        provider = await ai_buddy_provider_dao.get(db, provider_id)
+        if provider is None:
+            provider = await ai_buddy_provider_dao.get(db, provider_id)
         if not provider or not provider.status:
             raise errors.RequestError(msg='向量化供应商不可用')
         if not provider.api_key.strip() or not provider.api_host.strip():
@@ -236,12 +300,15 @@ class AIBuddyKnowledgeService:
             raise errors.RequestError(msg='向量化失败，请检查供应商和模型') from exc
         return embeddings
 
-    async def _index(self, *, db: AsyncSession, knowledge: AIBuddyKnowledge) -> None:
+    async def _index(
+        self, *, db: AsyncSession, knowledge: AIBuddyKnowledge, provider: AIBuddyProvider | None = None
+    ) -> None:
         """
         为一条知识建立切片和向量
 
         :param db: 数据库会话
         :param knowledge: 知识记录
+        :param provider: 批量重建时预先加载的供应商
         :return:
         """
         payload = f'{knowledge.title}\n\n{knowledge.content}'.strip()
@@ -255,6 +322,7 @@ class AIBuddyKnowledgeService:
             await self._embed_texts(
                 db=db,
                 texts=chunks,
+                provider=provider,
                 provider_id=knowledge.provider_id,
                 model_id=knowledge.model_id,
             )
@@ -290,32 +358,39 @@ class AIBuddyKnowledgeService:
         :param only_changed: 是否跳过实际向量模型未变更的文档
         :return:
         """
+        before_id = None
+        default_storage = None
         with knowledge_visibility_context(user_id=SYSTEM_OWNER_USER_ID, is_superuser=True):
-            knowledge_rows = await ai_buddy_knowledge_dao.get_all(db, knowledge_base_id, default_only=default_only)
-            bindings: dict[int, tuple[int | None, str | None]] = {}
-            for knowledge in knowledge_rows:
-                if knowledge.knowledge_base_id not in bindings:
-                    knowledge_base = await ai_buddy_knowledge_base_dao.get(db, knowledge.knowledge_base_id)
-                    if knowledge_base is None:
+            while True:
+                page = await ai_buddy_knowledge_dao.get_reindex_page(
+                    db, knowledge_base_id=knowledge_base_id, default_only=default_only, before_id=before_id, limit=50
+                )
+                if not page:
+                    break
+                before_id = page[-1][0].id
+                bindings = await self._get_reindex_bindings(db=db, bases={base.id: base for _, base, _ in page})
+                for knowledge, base, storage in page:
+                    provider, model_id = bindings[base.id]
+                    provider_id = provider.id if provider else None
+                    if only_changed and (knowledge.provider_id, knowledge.model_id) == (provider_id, model_id):
                         continue
-                    if default_only and (knowledge_base.provider_id is not None or knowledge_base.model_id is not None):
-                        continue
-                    bindings[knowledge.knowledge_base_id] = await self.resolve_embed_binding(
-                        db=db,
-                        user_id=knowledge_base.user_id,
-                        provider_id=knowledge_base.provider_id,
-                        model_id=knowledge_base.model_id,
-                    )
-                provider_id, model_id = bindings[knowledge.knowledge_base_id]
-                if only_changed and (knowledge.provider_id, knowledge.model_id) == (provider_id, model_id):
-                    continue
-                knowledge.provider_id = provider_id
-                knowledge.model_id = model_id
-                if knowledge.object_key:
-                    knowledge.content = await read_text(
-                        db=db, key=knowledge.object_key, storage_id=knowledge.storage_id
-                    )
-                await self._index(db=db, knowledge=knowledge)
+                    if not knowledge.object_key:
+                        raise errors.NotFoundError(msg='知识正文对象不存在')
+                    if knowledge.storage_id is None:
+                        if default_storage is None:
+                            default_storage = await require_storage(db=db)
+                        storage = default_storage
+                    if storage is None:
+                        raise errors.NotFoundError(msg='S3 存储不存在')
+                    key = normalize_object_key(knowledge.object_key)
+                    try:
+                        knowledge.content = (await get_bytes(storage, key)).decode()
+                    except Exception as exc:
+                        raise errors.NotFoundError(msg='对象不存在') from exc
+                    knowledge.provider_id = provider_id
+                    knowledge.model_id = model_id
+                    await self._index(db=db, knowledge=knowledge, provider=provider)
+                await db.flush()
 
     async def reindex_default_binding(self) -> None:
         """后台重建默认向量模型变更的知识索引，使用独立事务"""
@@ -348,11 +423,15 @@ class AIBuddyKnowledgeService:
         knowledge_rows = await ai_buddy_knowledge_dao.get_all_visible(
             db, knowledge_base_id, user_id=user_id, is_superuser=is_superuser
         )
-        for knowledge in knowledge_rows:
-            if include_content:
-                knowledge.content = await read_text(db=db, key=knowledge.object_key, storage_id=knowledge.storage_id)
-            else:
-                knowledge.content = ''
+        contents = (
+            await ai_buddy_object_service.read_texts(
+                db=db, targets=[(row.storage_id, row.object_key) for row in knowledge_rows]
+            )
+            if include_content
+            else [''] * len(knowledge_rows)
+        )
+        for knowledge, content in zip(knowledge_rows, contents, strict=True):
+            knowledge.content = content
         return knowledge_rows
 
     @staticmethod
@@ -376,6 +455,8 @@ class AIBuddyKnowledgeService:
         knowledge = await ai_buddy_knowledge_dao.get_visible(db, pk, user_id=user_id, is_superuser=is_superuser)
         if knowledge is None or (knowledge_base_id is not None and knowledge.knowledge_base_id != knowledge_base_id):
             raise errors.NotFoundError(msg='知识不存在')
+        if not knowledge.object_key:
+            raise errors.NotFoundError(msg='知识正文不存在')
         knowledge.content = await read_text(db=db, key=knowledge.object_key, storage_id=knowledge.storage_id)
         return knowledge
 
@@ -408,11 +489,16 @@ class AIBuddyKnowledgeService:
             db, title, knowledge_base_id, user_id=user_id, is_superuser=is_superuser
         )
         page_data = await paging_data(db, knowledge_select)
-        for item in page_data.get('items') or []:
-            if include_content:
-                item['content'] = await read_text(db=db, key=item.get('object_key'), storage_id=item.get('storage_id'))
-            else:
-                item['content'] = ''
+        items = page_data.get('items') or []
+        contents = (
+            await ai_buddy_object_service.read_texts(
+                db=db, targets=[(item.get('storage_id'), item.get('object_key')) for item in items]
+            )
+            if include_content
+            else [''] * len(items)
+        )
+        for item, content in zip(items, contents, strict=True):
+            item['content'] = content
         return page_data
 
     async def get_source_file(
@@ -448,7 +534,7 @@ class AIBuddyKnowledgeService:
         )
         return data, knowledge.source_mime_type or 'application/octet-stream', knowledge.source or knowledge.title
 
-    async def create(  # ruff: ignore[complex-structure]
+    async def create(
         self,
         *,
         db: AsyncSession,
@@ -499,195 +585,158 @@ class AIBuddyKnowledgeService:
         documents = await run_blocking_io(parse_knowledge_uploads, files=payloads, title=title, texts=texts)
         loop = asyncio.get_running_loop()
         ocr_deadline = loop.time() + settings.AI_BUDDY_OCR_TIMEOUT_SECONDS
-        for uploaded in documents:
-            images = [item for item in uploaded.segments if item.image]
-            content = uploaded.content
-            if images:
-                if not allow_server_ocr:
-                    raise errors.RequestError(msg='图片和扫描页需要客户端先完成 OCR 并提供文本')
-                backend = resolve_ocr_backend()
-                remaining = max(0.0, ocr_deadline - loop.time())
-                if backend == AIBuddyOcrBackend.paddleocr:
-                    texts = await _run_ocr_in_thread(ocr_images_with_paddleocr, images, timeout=remaining)
-                elif backend == AIBuddyOcrBackend.onnx:
-                    texts = await _run_ocr_in_thread(ocr_images_with_onnx, images, timeout=remaining)
-                elif backend == AIBuddyOcrBackend.mistral:
-                    texts = await _run_ocr_in_thread(ocr_images_with_mistral, images, timeout=remaining)
-                elif backend == AIBuddyOcrBackend.vision:
-                    default = await ai_buddy_default_model_service.get_enabled_or_none(
-                        db=db, kind=AIBuddyModelKind.chat
-                    )
-                    if default is None:
-                        raise errors.RequestError(msg='视觉 OCR 需要先配置默认对话模型')
-                    model = await ai_buddy_model_dao.get_by_model_and_provider(
-                        db, default.model_id, default.provider_id
-                    )
-                    if model is None:
-                        raise errors.RequestError(msg='视觉 OCR 使用的默认对话模型不存在')
-                    if AIBuddyModelModality.image not in (model.input_modalities or []):
-                        raise errors.RequestError(msg='视觉 OCR 需要默认对话模型支持图片输入')
-                    provider = await ai_buddy_provider_dao.get(db, default.provider_id)
-                    if provider is None or not provider.status:
-                        raise errors.RequestError(msg='视觉 OCR 使用的默认供应商不可用')
-                    if not provider.api_key.strip() or not provider.api_host.strip():
-                        raise errors.RequestError(msg='视觉 OCR 使用的默认供应商缺少接口地址或密钥')
-
-                    http_client = build_retry_http_client()
-
-                    try:
-                        adapter = get_provider_adapter(provider.type)
-                        vision_model = adapter.create_model(
-                            model_name=default.model_id,
-                            api_key=provider.api_key,
-                            base_url=provider.api_host,
-                            http_client=http_client,
-                        )
-                        capabilities = await assemble_single_turn_capabilities(
-                            db=db,
-                            adapter=adapter,
-                            model=vision_model,
-                            forwarded_props=AIBuddyChatForwardedPropsParam(
-                                provider_id=provider.id, model_id=model.model_id
-                            ),
-                            invocation=AIBuddyInvocationContext(
-                                provider_id=provider.id,
-                                provider_type=AIBuddyProviderType(provider.type),
-                                provider_name=provider.name,
-                                model_pk=model.id,
-                                model_id=model.model_id,
-                                user_id=user_id,
-                                is_superuser=is_superuser,
-                                generation_type=AIBuddyChatGenerationType.text,
-                            ),
-                            usage_source=AIBuddyUsageSource.vision_ocr,
-                        )
-                        agent = Agent(
-                            vision_model,
-                            deps_type=ChatAgentDeps,
-                            instructions='提取图片中的全部文字，只返回文字本身，不要解释、翻译或添加说明',
-                            output_type=str,
-                            capabilities=capabilities,
-                        )
-                        remaining = max(0.0, ocr_deadline - loop.time())
-                        if remaining <= 0:
-                            raise errors.RequestError(msg='OCR 处理超时')
-                        async with asyncio.timeout(remaining):
-                            texts = []
-                            for item in images:
-                                if not item.image:
-                                    texts.append('')
-                                    continue
-                                result = await agent.run(
-                                    [
-                                        '请提取文字',
-                                        BinaryContent(data=item.image, media_type=item.media_type or 'image/png'),
-                                    ],
-                                    deps=ChatAgentDeps(user_id=user_id),
-                                )
-                                texts.append(str(result.output or '').strip())
-                    except TimeoutError as exc:
-                        raise errors.RequestError(msg='OCR 处理超时') from exc
-                    except errors.BaseExceptionError:
-                        raise
-                    except Exception as exc:
-                        raise errors.RequestError(msg='视觉 OCR 失败，请检查默认对话模型') from exc
-                    finally:
-                        if not http_client.is_closed:
-                            await http_client.aclose()
-                else:
-                    raise errors.RequestError(msg='OCR 后端无效')
-                content = join_ocr_segments(uploaded.segments, texts)
-            if not content:
-                raise errors.RequestError(msg='知识内容不能为空')
-
-            knowledge = await ai_buddy_knowledge_dao.create(
-                db,
-                knowledge_base.user_id,
+        storage = await require_storage(db=db)
+        embed_provider = (
+            await ai_buddy_provider_dao.get(db, embed_provider_id) if embed_provider_id is not None else None
+        )
+        for batch in batched(documents, _INDEX_BATCH_SIZE):
+            images = [item for doc in batch for item in doc.segments if item.image is not None]
+            if images and not allow_server_ocr:
+                raise errors.RequestError(msg='图片和扫描页需要客户端先完成 OCR 并提供文本')
+            ocr_texts = (
+                await self._recognize_images(
+                    db=db, images=images, user_id=user_id, is_superuser=is_superuser, ocr_deadline=ocr_deadline
+                )
+                if images
+                else []
+            )
+            if len(ocr_texts) != len(images):
+                raise errors.RequestError(msg='OCR 返回的结果数量与图片数量不一致')
+            params = [
                 CreateAIBuddyKnowledgeParam(
-                    title=uploaded.title,
-                    source=uploaded.source,
+                    title=doc.title,
+                    source=doc.source,
                     knowledge_base_id=knowledge_base_id,
-                    file_type=uploaded.file_type,
+                    file_type=doc.file_type,
                     provider_id=embed_provider_id,
                     model_id=embed_model_id,
-                ),
-            )
-            object_key = build_knowledge_key(pk=knowledge.id)
-            source_object_key = build_knowledge_source_key(pk=knowledge.id, filename=uploaded.source)
-            storage = await require_storage(db=db)
-            await write_text(db=db, key=object_key, content=content, storage_id=storage.id)
-            if uploaded.source_data:
-                await write_bytes(
-                    db=db,
-                    key=source_object_key,
-                    data=uploaded.source_data,
-                    storage_id=storage.id,
                 )
-                knowledge.source_object_key = source_object_key
-                knowledge.source_storage_id = storage.id
-                knowledge.source_mime_type = uploaded.source_mime_type
-                knowledge.source_size = len(uploaded.source_data)
-            knowledge.object_key = object_key
-            knowledge.storage_id = storage.id
-            knowledge.content = content
+                for doc in batch
+            ]
+            records = await ai_buddy_knowledge_dao.create_many(db, knowledge_base.user_id, params)
+            cursor = 0
+            for uploaded, knowledge in zip(batch, records, strict=True):
+                count = sum(segment.image is not None for segment in uploaded.segments)
+                content = (
+                    join_ocr_segments(uploaded.segments, ocr_texts[cursor : cursor + count])
+                    if count
+                    else uploaded.content
+                )
+                cursor += count
+                if not content:
+                    raise errors.RequestError(msg='知识内容不能为空')
+                key = build_knowledge_key(pk=knowledge.id)
+                await put_bytes(storage, key, content.encode())
+                if uploaded.source_data:
+                    source_key = build_knowledge_source_key(pk=knowledge.id, filename=uploaded.source)
+                    await put_bytes(storage, source_key, uploaded.source_data)
+                    knowledge.source_object_key = source_key
+                    knowledge.source_storage_id = storage.id
+                    knowledge.source_mime_type = uploaded.source_mime_type
+                    knowledge.source_size = len(uploaded.source_data)
+                knowledge.object_key = key
+                knowledge.storage_id = storage.id
+                knowledge.content = content
             await db.flush()
-            await self._track_object(db=db, knowledge=knowledge, content=content, released=False)
-            await self._track_source_object(db=db, knowledge=knowledge, released=False)
+            await ai_buddy_object_service.sync_knowledge_references(db=db, documents=records, released=False)
+            for knowledge in records:
+                try:
+                    await self._index(db=db, knowledge=knowledge, provider=embed_provider)
+                except Exception as exc:
+                    log.warning(f'知识索引失败 knowledge_id={knowledge.id}: {exc}')
+
+    @staticmethod
+    async def _recognize_images(  # ruff: ignore[complex-structure]
+        *, db: AsyncSession, images: Sequence[KnowledgeSegment], user_id: int, is_superuser: bool, ocr_deadline: float
+    ) -> list[str]:
+        """按上传顺序识别一批图片，所有批次共用请求的 OCR 截止时间"""
+        loop = asyncio.get_running_loop()
+        backend = resolve_ocr_backend()
+        remaining = max(0.0, ocr_deadline - loop.time())
+        if backend == AIBuddyOcrBackend.paddleocr:
+            ocr_texts = await _run_ocr_in_thread(ocr_images_with_paddleocr, images, timeout=remaining)
+        elif backend == AIBuddyOcrBackend.onnx:
+            ocr_texts = await _run_ocr_in_thread(ocr_images_with_onnx, images, timeout=remaining)
+        elif backend == AIBuddyOcrBackend.mistral:
+            ocr_texts = await _run_ocr_in_thread(ocr_images_with_mistral, images, timeout=remaining)
+        elif backend == AIBuddyOcrBackend.vision:
+            default = await ai_buddy_default_model_service.get_enabled_or_none(db=db, kind=AIBuddyModelKind.chat)
+            if default is None:
+                raise errors.RequestError(msg='视觉 OCR 需要先配置默认对话模型')
+            model = await ai_buddy_model_dao.get_by_model_and_provider(db, default.model_id, default.provider_id)
+            if model is None:
+                raise errors.RequestError(msg='视觉 OCR 使用的默认对话模型不存在')
+            if AIBuddyModelModality.image not in (model.input_modalities or []):
+                raise errors.RequestError(msg='视觉 OCR 需要默认对话模型支持图片输入')
+            provider = await ai_buddy_provider_dao.get(db, default.provider_id)
+            if provider is None or not provider.status:
+                raise errors.RequestError(msg='视觉 OCR 使用的默认供应商不可用')
+            if not provider.api_key.strip() or not provider.api_host.strip():
+                raise errors.RequestError(msg='视觉 OCR 使用的默认供应商缺少接口地址或密钥')
+
+            http_client = build_retry_http_client()
+
             try:
-                await self._index(db=db, knowledge=knowledge)
+                adapter = get_provider_adapter(provider.type)
+                vision_model = adapter.create_model(
+                    model_name=default.model_id,
+                    api_key=provider.api_key,
+                    base_url=provider.api_host,
+                    http_client=http_client,
+                )
+                capabilities = await assemble_single_turn_capabilities(
+                    db=db,
+                    adapter=adapter,
+                    model=vision_model,
+                    forwarded_props=AIBuddyChatForwardedPropsParam(provider_id=provider.id, model_id=model.model_id),
+                    invocation=AIBuddyInvocationContext(
+                        provider_id=provider.id,
+                        provider_type=AIBuddyProviderType(provider.type),
+                        provider_name=provider.name,
+                        model_pk=model.id,
+                        model_id=model.model_id,
+                        user_id=user_id,
+                        is_superuser=is_superuser,
+                        generation_type=AIBuddyChatGenerationType.text,
+                    ),
+                    usage_source=AIBuddyUsageSource.vision_ocr,
+                )
+                agent = Agent(
+                    vision_model,
+                    deps_type=ChatAgentDeps,
+                    instructions='提取图片中的全部文字，只返回文字本身，不要解释、翻译或添加说明',
+                    output_type=str,
+                    capabilities=capabilities,
+                )
+                remaining = max(0.0, ocr_deadline - loop.time())
+                if remaining <= 0:
+                    raise errors.RequestError(msg='OCR 处理超时')
+                async with asyncio.timeout(remaining):
+                    ocr_texts = []
+                    for item in images:
+                        if not item.image:
+                            ocr_texts.append('')
+                            continue
+                        result = await agent.run(
+                            [
+                                '请提取文字',
+                                BinaryContent(data=item.image, media_type=item.media_type or 'image/png'),
+                            ],
+                            deps=ChatAgentDeps(user_id=user_id),
+                        )
+                        ocr_texts.append(str(result.output or '').strip())
+            except TimeoutError as exc:
+                raise errors.RequestError(msg='OCR 处理超时') from exc
+            except errors.BaseExceptionError:
+                raise
             except Exception as exc:
-                log.warning(f'知识索引失败 knowledge_id={knowledge.id}: {exc}')
-
-    @staticmethod
-    async def _track_object(
-        *, db: AsyncSession, knowledge: AIBuddyKnowledge, content: str | None, released: bool
-    ) -> None:
-        """
-        同步知识正文与统一对象的引用，删除时只释放引用，由回收任务在宽限期后清理对象
-
-        :param db: 数据库会话
-        :param knowledge: 知识记录
-        :param content: 本次写入的正文，未写入时为空
-        :param released: 是否释放引用
-        :return:
-        """
-        if not knowledge.object_key or knowledge.storage_id is None:
-            return
-        stored = await ai_buddy_object_service.register(
-            db=db,
-            user_id=knowledge.user_id,
-            kind=AIBuddyObjectKind.knowledge,
-            object_key=knowledge.object_key,
-            storage_id=knowledge.storage_id,
-            size=len(content.encode()) if content is not None else None,
-            mime_type='text/plain',
-        )
-        track = ai_buddy_object_service.remove_reference if released else ai_buddy_object_service.add_reference
-        await track(db=db, obj=stored, owner_type='knowledge', owner_id=str(knowledge.id), actor_id=None)
-
-    @staticmethod
-    async def _track_source_object(*, db: AsyncSession, knowledge: AIBuddyKnowledge, released: bool) -> None:
-        """
-        同步知识原始文件与统一对象的引用，缺失原始文件时跳过
-
-        :param db: 数据库会话
-        :param knowledge: 知识记录
-        :param released: 是否释放引用
-        :return:
-        """
-        if not knowledge.source_object_key or knowledge.source_storage_id is None:
-            return
-        stored = await ai_buddy_object_service.register(
-            db=db,
-            user_id=knowledge.user_id,
-            kind=AIBuddyObjectKind.knowledge,
-            object_key=knowledge.source_object_key,
-            storage_id=knowledge.source_storage_id,
-            size=knowledge.source_size,
-            mime_type=knowledge.source_mime_type,
-        )
-        track = ai_buddy_object_service.remove_reference if released else ai_buddy_object_service.add_reference
-        await track(db=db, obj=stored, owner_type='knowledge_source', owner_id=str(knowledge.id), actor_id=None)
+                raise errors.RequestError(msg='视觉 OCR 失败，请检查默认对话模型') from exc
+            finally:
+                if not http_client.is_closed:
+                    await http_client.aclose()
+        else:
+            raise errors.RequestError(msg='OCR 后端无效')
+        return ocr_texts
 
     @staticmethod
     def _assert_can_write_knowledge_base(
@@ -757,20 +806,34 @@ class AIBuddyKnowledgeService:
                 is_superuser=is_superuser,
                 allow_system=allow_system,
             )
-        if knowledge is not None:
-            await self._track_object(db=db, knowledge=knowledge, content=None, released=True)
-            await self._track_source_object(db=db, knowledge=knowledge, released=True)
-        count = await ai_buddy_knowledge_dao.delete(db, pk)
-        if count > 0:
+        if knowledge is None:
+            return 0
+        return await self.delete_documents(db=db, documents=[knowledge])
+
+    async def delete_documents(self, *, db: AsyncSession, documents: Sequence[AIBuddyKnowledge]) -> int:
+        """
+        释放已校验归属的文档引用，批量软删除并清理向量索引
+
+        :param db: 数据库会话
+        :param documents: 本批知识文档
+        :return:
+        """
+        await ai_buddy_object_service.sync_knowledge_references(db=db, documents=documents, released=True)
+        count = await ai_buddy_knowledge_dao.delete(db, [row.id for row in documents])
+        if not count:
+            return 0
+        try:
+            await load_ai_buddy_config(db)
+        except Exception as exc:
+            log.warning(f'删除知识索引时加载配置失败: {exc}')
+            return count
+
+        for knowledge in documents:
             try:
-                await load_ai_buddy_config(db)
-                collection = knowledge_collection_name(
-                    provider_id=knowledge.provider_id if knowledge is not None else None,
-                    model_id=knowledge.model_id if knowledge is not None else None,
-                )
-                await delete_knowledge_points(knowledge_id=pk, collection_name=collection)
+                collection = knowledge_collection_name(provider_id=knowledge.provider_id, model_id=knowledge.model_id)
+                await delete_knowledge_points(knowledge_id=knowledge.id, collection_name=collection)
             except Exception as exc:
-                log.warning(f'知识索引删除失败 knowledge_id={pk}: {exc}')
+                log.warning(f'知识索引删除失败 knowledge_id={knowledge.id}: {exc}')
         return count
 
     async def search(  # ruff: ignore[complex-structure]
@@ -796,6 +859,14 @@ class AIBuddyKnowledgeService:
 
         await load_ai_buddy_config(db)
         knowledge_rows = await ai_buddy_knowledge_dao.get_all_visible(db, user_id=user_id)
+        provider_ids = {row.provider_id for row in knowledge_rows if row.provider_id is not None}
+        providers = {}
+        for ids in batched(sorted(provider_ids), 200):
+            rows = await ai_buddy_provider_dao.get_by_ids(db, list(ids))
+            providers.update({row.id: row for row in rows})
+        if len(providers) != len(provider_ids):
+            raise errors.RequestError(msg='向量化供应商不可用')
+        pending = []
         indexed_by_collection: dict[str, set[int]] = {}
         for knowledge in knowledge_rows:
             collection = knowledge_collection_name(provider_id=knowledge.provider_id, model_id=knowledge.model_id)
@@ -804,10 +875,16 @@ class AIBuddyKnowledgeService:
                     collection_name=collection,
                 )
             if knowledge.id not in indexed_by_collection[collection]:
-                knowledge.content = await read_text(db=db, key=knowledge.object_key, storage_id=knowledge.storage_id)
-                await self._index(db=db, knowledge=knowledge)
+                pending.append(knowledge)
+        for batch in batched(pending, _INDEX_BATCH_SIZE):
+            contents = await ai_buddy_object_service.read_texts(
+                db=db, targets=[(row.storage_id, row.object_key) for row in batch]
+            )
+            for knowledge, content in zip(batch, contents, strict=True):
+                knowledge.content = content
+                provider = providers[knowledge.provider_id] if knowledge.provider_id is not None else None
+                await self._index(db=db, knowledge=knowledge, provider=provider)
 
-        knowledge_rows = await ai_buddy_knowledge_dao.get_all_visible(db, user_id=user_id)
         groups: dict[tuple[int | None, str | None], list[int]] = {}
         for knowledge in knowledge_rows:
             groups.setdefault((knowledge.provider_id, knowledge.model_id), []).append(knowledge.id)
@@ -819,6 +896,7 @@ class AIBuddyKnowledgeService:
             query_vectors = await self._embed_texts(
                 db=db,
                 texts=[keyword],
+                provider=providers[provider_id] if provider_id is not None else None,
                 provider_id=provider_id,
                 model_id=model_id,
             )

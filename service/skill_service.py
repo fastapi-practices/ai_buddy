@@ -45,10 +45,11 @@ class AIBuddySkillService:
         """
         skills = await ai_buddy_skill_dao.get_all(db, user_id)
         if include_content:
-            for skill in skills:
-                skill.content = await read_text(
-                    db=db, key=skill_markdown_key(skill.object_key), storage_id=skill.storage_id
-                )
+            contents = await ai_buddy_object_service.read_texts(
+                db=db, targets=[(skill.storage_id, skill_markdown_key(skill.object_key)) for skill in skills]
+            )
+            for skill, content in zip(skills, contents, strict=True):
+                skill.content = content
         return skills
 
     @staticmethod
@@ -186,9 +187,12 @@ class AIBuddySkillService:
         """
         skill_select = await ai_buddy_skill_dao.get_select(None if is_superuser else user_id, name)
         page_data = await paging_data(db, skill_select)
-        for item in page_data.get('items') or []:
-            object_key = skill_markdown_key(item.get('object_key'))
-            item['content'] = await read_text(db=db, key=object_key, storage_id=item.get('storage_id'))
+        items = page_data.get('items') or []
+        contents = await ai_buddy_object_service.read_texts(
+            db=db, targets=[(item.get('storage_id'), skill_markdown_key(item.get('object_key'))) for item in items]
+        )
+        for item, content in zip(items, contents, strict=True):
+            item['content'] = content
         return page_data
 
     async def create(self, *, db: AsyncSession, user_id: int, files: Sequence[UploadFile]) -> None:

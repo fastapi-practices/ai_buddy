@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from onnxruntime import InferenceSession
-    from tokenizers import Tokenizer
+    from tokenizers import CompiledTokenizer, Padding
 
 _REQUIRED_TOKENIZER_FILES = ('tokenizer.json', 'tokenizer_config.json')
 
@@ -58,7 +58,8 @@ class _OnnxEngine:
 
     snapshot: Path
     session: InferenceSession
-    tokenizer: Tokenizer
+    tokenizer: CompiledTokenizer
+    padding: Padding
     input_names: frozenset[str]
     model: _OnnxModel
 
@@ -71,11 +72,13 @@ class _OnnxEngine:
         """
         import numpy as np
 
-        encoded = self.tokenizer.encode_batch(list(texts))
+        encoded = self.tokenizer.encode_batch(list(texts), padding=self.padding)
         input_ids = np.asarray([item.ids for item in encoded], dtype=np.int64)
         mask = np.asarray([item.attention_mask for item in encoded], dtype=np.int64)
         tensors = {'input_ids': input_ids, 'attention_mask': mask, 'token_type_ids': np.zeros_like(input_ids)}
         embeddings = self.session.run(None, {name: tensors[name] for name in self.input_names})[0]
+        if not isinstance(embeddings, np.ndarray) or embeddings.ndim not in (2, 3):
+            raise ValueError('ONNX 向量模型应返回二维句向量或三维词向量')
         dtype = embeddings.dtype
         if embeddings.ndim == 3 and self.model.pooling == 'mean':
             pooled = np.sum(embeddings, axis=1, where=mask[:, :, None].astype(bool), dtype=np.float64)
@@ -257,15 +260,15 @@ def _load_engine(snapshot: Path, model: _OnnxModel) -> _OnnxEngine:
     :return:
     """
     from onnxruntime import InferenceSession
-    from tokenizers import AddedToken, Tokenizer
+    from tokenizers import AddedToken, Padding, Tokenizer, Truncation
 
     tokenizer = Tokenizer.from_file(str(snapshot / 'tokenizer.json'))
     config = json.loads((snapshot / 'tokenizer_config.json').read_text(encoding='utf-8'))
-    truncation = tokenizer.truncation or {}
+    truncation = tokenizer.truncation
     limits = [config.get(key) for key in ('model_max_length', 'max_length')]
-    tokenizer.enable_truncation(
+    tokenizer.truncation = Truncation(
         max_length=min(value for value in limits if type(value) is int and value > 0),
-        direction=config.get('truncation_side') or truncation.get('direction', 'right'),
+        direction=config.get('truncation_side') or (truncation.direction if truncation else 'right'),
     )
     special_tokens_file = snapshot / 'special_tokens_map.json'
     if special_tokens_file.is_file():
@@ -273,22 +276,28 @@ def _load_engine(snapshot: Path, model: _OnnxModel) -> _OnnxEngine:
         for value in tokens.values():
             for token in value if isinstance(value, list) else [value]:
                 tokenizer.add_special_tokens([AddedToken(**token) if isinstance(token, dict) else token])
-    padding = tokenizer.padding or {}
-    pad_token = padding.get('pad_token') or config['pad_token']
-    pad_id = padding.get('pad_id')
-    if pad_id is None:
-        pad_id = tokenizer.token_to_id(pad_token)
+    compiled = tokenizer.compile()
+    padding = tokenizer.padding
+    pad_token = padding.pad_token if padding else config['pad_token']
+    pad_id = padding.pad_id if padding else compiled.token_to_id(pad_token)
     if pad_id is None:
         raise ValueError('分词器缺少填充标记')
-    tokenizer.enable_padding(
-        direction=config.get('padding_side') or padding.get('direction', 'right'),
+    batch_padding = Padding(
+        direction=config.get('padding_side') or (padding.direction if padding else 'right'),
         pad_id=pad_id,
-        pad_type_id=padding.get('pad_type_id', 0),
+        pad_type_id=padding.pad_type_id if padding else 0,
         pad_token=pad_token,
-        pad_to_multiple_of=padding.get('pad_to_multiple_of'),
+        pad_to_multiple_of=padding.pad_to_multiple_of if padding else None,
     )
     session = InferenceSession(str(snapshot / model.weight), providers=['CPUExecutionProvider'])
-    return _OnnxEngine(snapshot, session, tokenizer, frozenset(node.name for node in session.get_inputs()), model)
+    return _OnnxEngine(
+        snapshot=snapshot,
+        session=session,
+        tokenizer=compiled,
+        padding=batch_padding,
+        input_names=frozenset(node.name for node in session.get_inputs()),
+        model=model,
+    )
 
 
 def embed_onnx_texts(model_id: str, texts: Sequence[str]) -> list[list[float]]:

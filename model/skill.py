@@ -1,3 +1,5 @@
+from dataclasses import field
+
 import sqlalchemy as sa
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -21,3 +23,5 @@ class AIBuddySkill(Base):
     version: Mapped[str] = mapped_column(sa.String(32), default='0.1.0', server_default='0.1.0', comment='技能版本')
     object_key: Mapped[str | None] = mapped_column(sa.String(512), default=None, comment='对象键')
     storage_id: Mapped[int | None] = mapped_column(sa.BigInteger, default=None, comment='对象存储 ID')
+    # 技能正文按需从对象存储加载
+    content: str = field(default='', init=False, repr=False, compare=False)
