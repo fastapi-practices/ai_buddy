@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING
 
 from pydantic_ai import Agent
@@ -23,7 +24,6 @@ from backend.plugin.ai_buddy.dataclasses import (
 )
 from backend.plugin.ai_buddy.enums import AIBuddyModelCapability, AIBuddyOrigin
 from backend.plugin.ai_buddy.schema.image import AIBuddyImageForwardedPropsParam
-from backend.plugin.ai_buddy.utils.dynamic_config import load_ai_buddy_config
 from backend.plugin.ai_buddy.utils.http_client import build_retry_http_client
 from backend.plugin.ai_buddy.utils.run_timeout import resolve_run_timeout
 
@@ -65,7 +65,11 @@ class AgentSession:
         self.adapter = adapter
         self.model = model
         self._http_client = http_client
-        self._image_generation_model = image_generation_model
+        self._exit_stack = AsyncExitStack()
+        self._exit_stack.push_async_callback(http_client.aclose)
+        self._exit_stack.push_async_callback(
+            adapter.aclose, image_generation_model if image_generation_model is not None else model
+        )
         self._closed = False
         self.invocation_context: AIBuddyInvocationContext | None = None
 
@@ -122,12 +126,7 @@ class AgentSession:
         if self._closed:
             return
         self._closed = True
-        close_target = self._image_generation_model if self._image_generation_model is not None else self.model
-        try:
-            await self.adapter.aclose(close_target)
-        finally:
-            if not self._http_client.is_closed:
-                await self._http_client.aclose()
+        await self._exit_stack.aclose()
 
     async def build_agent(
         self,
@@ -158,7 +157,6 @@ class AgentSession:
         :param origin: 本轮消息来源
         :return:
         """
-        await load_ai_buddy_config(db)
         if isinstance(self.model, DirectImageGenerationModel) and isinstance(
             forwarded_props, AIBuddyImageForwardedPropsParam
         ):
@@ -192,6 +190,7 @@ class AgentSession:
         fallback_models = await build_fallback_models(user_id=user_id, http_client=self._http_client)
         capabilities = await assemble_capabilities(
             db=db,
+            exit_stack=self._exit_stack,
             adapter=self.adapter,
             forwarded_props=forwarded_props,
             fallback_models=fallback_models,

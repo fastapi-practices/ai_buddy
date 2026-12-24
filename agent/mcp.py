@@ -11,7 +11,6 @@ from backend.core.conf import settings
 from backend.plugin.ai_buddy.enums import AIBuddyMcpType
 from backend.plugin.ai_buddy.model.mcp import AIBuddyMcp
 from backend.plugin.ai_buddy.security.ssrf import create_public_http_client
-from backend.plugin.ai_buddy.service.mcp_oauth_service import ai_buddy_mcp_oauth_service
 from backend.plugin.ai_buddy.utils.mcp_app import UiExtension
 
 
@@ -33,7 +32,7 @@ class BuddyMCPToolset(MCPToolset):
         result = await super().call_tool(name, tool_args, ctx, tool)
         if isinstance(result, ToolReturn) and isinstance(result.metadata, dict):
             app = result.metadata.get('mcp_app')
-            if isinstance(app, dict):
+            if isinstance(app, dict) and self.id is not None:
                 metadata = dict(app['result'].get('_meta') or {})
                 metadata.pop('ui', None)
                 metadata['fba/source'] = {'mcpId': int(self.id.removeprefix('mcp_')), 'toolName': name}
@@ -41,15 +40,14 @@ class BuddyMCPToolset(MCPToolset):
         return result
 
 
-async def build_mcp_toolset(*, mcp: AIBuddyMcp, user_id: int) -> BuddyMCPToolset:
+def build_mcp_toolset(*, mcp: AIBuddyMcp, headers: dict[str, str]) -> BuddyMCPToolset:
     """
     复用工作与应用请求的 MCP 连接配置
 
     :param mcp: MCP 服务配置
-    :param user_id: 当前用户 ID
+    :param headers: 本轮已校验的用户请求头
     :return:
     """
-    headers = await ai_buddy_mcp_oauth_service.headers(mcp=mcp, user_id=user_id)
     if mcp.type == AIBuddyMcpType.stdio:
         if not mcp.command:
             raise errors.RequestError(msg=f'MCP 缺少启动命令: {mcp.name}')
@@ -76,7 +74,12 @@ async def build_mcp_toolset(*, mcp: AIBuddyMcp, user_id: int) -> BuddyMCPToolset
             httpx_client_factory=create_public_http_client,
         )
     return BuddyMCPToolset(
-        Client(transport, init_timeout=mcp.timeout, timeout=mcp.read_timeout, extensions=[UiExtension()]),
+        Client(
+            transport,
+            init_timeout=mcp.timeout,
+            timeout=min(mcp.read_timeout, settings.AI_BUDDY_AGENT_TOOL_TIMEOUT_SECONDS),
+            extensions=[UiExtension()],
+        ),
         id=f'mcp_{mcp.id}',
         max_retries=settings.AI_BUDDY_MCP_MAX_RETRIES,
         include_instructions=mcp.include_instructions,

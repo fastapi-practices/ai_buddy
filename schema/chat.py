@@ -58,7 +58,7 @@ class AIBuddyChatRuntimeParam(AIBuddyChatSchemaBase):
         default='summary', description='历史压缩策略：摘要或相关性筛选'
     )
     compaction_keep_messages: int | None = Field(None, description='压缩时保留的最近消息数')
-    compaction_max_messages: int | None = Field(None, description='触发滑动窗口压缩的消息数上限')
+    compaction_max_messages: int | None = Field(None, description='触发历史摘要压缩的消息数上限')
     agent_mode: AIBuddyAgentMode = Field(
         default=AIBuddyAgentMode.work,
         description='本轮交互模式，chat 用于问答和讨论，work 执行资料与产物任务',

@@ -93,6 +93,7 @@ async def open_chat_session(
         await validate_ai_buddy_invocation(db=db, context=invocation_context)
     adapter = get_provider_adapter(provider.type)
     adapter.validate_model_id(model.model_id)
+    # 统一在构建会话前加载，后续模型和工具能力共用本次配置
     await load_ai_buddy_config(db)
     session = await AgentSession.open(
         adapter=adapter,

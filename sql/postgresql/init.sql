@@ -97,7 +97,11 @@ begin
     ('删除权限预设', 'DeleteAIBuddyPermissionProfile', null, 0, null, 2, null, 'ai:permission-profile:del', 1, 0, 1, '', null, ai_buddy_permission_profile_menu_id, now(), null);
 end $$;
 
-select setval(pg_get_serial_sequence('sys_menu', 'id'), coalesce(max(id), 0) + 1, true) from sys_menu;
+select setval(
+    pg_get_serial_sequence('sys_menu', 'id'),
+    coalesce((select id from sys_menu where id > 0 order by id desc limit 1), 0) + 1,
+    false
+);
 
 insert into sys_config (name, type, "key", value, is_frontend, remark, created_time, updated_time)
 values
@@ -127,7 +131,7 @@ values
 ('切片长度', 'AI', 'AI_BUDDY_RAG_CHUNK_CHARS', '500', false, '控制知识切片的字符长度', now(), null),
 ('切片重叠', 'AI', 'AI_BUDDY_RAG_CHUNK_OVERLAP', '80', false, '控制相邻知识切片的重叠字符数', now(), null),
 ('检索条数', 'AI', 'AI_BUDDY_RAG_TOP_K', '6', false, '控制知识语义检索返回的条数', now(), null),
-('容灾执行', 'AI', 'AI_BUDDY_AGENT_DURABILITY_ENABLED', 'false', false, '开启后整轮对话生成写入 DBOS 持久化工作流，进程崩溃后自动恢复', now(), null),
+('容灾执行', 'AI', 'AI_BUDDY_AGENT_DURABILITY_ENABLED', 'false', false, '保存对话生成的步骤快照，启用自动恢复后可续跑符合条件的中断任务', now(), null),
 ('容灾巡检', 'AI', 'AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED', 'true', false, '开启后周期巡检并恢复卡在等待状态的容灾工作流', now(), null),
 ('容灾巡检间隔', 'AI', 'AI_BUDDY_AGENT_DURABILITY_RECOVERY_INTERVAL_SECONDS', '60', false, '控制容灾巡检后台任务的扫描间隔秒数', now(), null),
 ('容灾静默阈值', 'AI', 'AI_BUDDY_AGENT_DURABILITY_STALE_SECONDS', '60', false, '控制助手消息静默多久判定为中断并触发恢复', now(), null),
@@ -143,4 +147,14 @@ values
 ('动态子代理', 'AI', 'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED', 'true', false, '开启后模型可在运行中动态创建子代理', now(), null),
 ('动态子代理上限', 'AI', 'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX', '3', false, '单轮对话允许动态创建的子代理数量上限', now(), null);
 
-select setval(pg_get_serial_sequence('sys_config', 'id'), coalesce(max(id), 0) + 1, true) from sys_config;
+insert into sys_config (name, type, "key", value, is_frontend, remark, created_time, updated_time)
+values
+('子代理请求上限', 'AI', 'AI_BUDDY_AGENT_SUBAGENT_REQUEST_LIMIT', '12', false, '单次委派允许的模型请求次数', now(), null),
+('子代理工具调用上限', 'AI', 'AI_BUDDY_AGENT_SUBAGENT_TOOL_CALLS_LIMIT', '24', false, '单次委派允许的工具调用次数', now(), null),
+('子代理 Token 上限', 'AI', 'AI_BUDDY_AGENT_SUBAGENT_TOKEN_LIMIT', '120000', false, '单次委派的累计输入和输出 Token 上限', now(), null);
+
+select setval(
+    pg_get_serial_sequence('sys_config', 'id'),
+    coalesce((select id from sys_config where id > 0 order by id desc limit 1), 0) + 1,
+    false
+);

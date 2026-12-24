@@ -1,6 +1,9 @@
+from collections.abc import Mapping
+
 from pydantic_ai.tools import ToolDefinition
 
 from backend.plugin.ai_buddy.enums import AIBuddyToolPolicy
+from backend.plugin.ai_buddy.security.permission_resolver import normalize_tool_policy
 
 # 写入持久资源的工具，默认需要用户确认并纳入高风险判定
 RESOURCE_WRITE_TOOLS = frozenset({
@@ -28,7 +31,7 @@ SANDBOX_CONFIRM_TOOLS = frozenset({
 def resolve_tool_policy(
     *,
     tool_name: str,
-    policies: dict[str, str] | None,
+    policies: Mapping[str, str] | None,
     default: AIBuddyToolPolicy = AIBuddyToolPolicy.allow,
 ) -> AIBuddyToolPolicy:
     """
@@ -41,14 +44,9 @@ def resolve_tool_policy(
     """
     if not policies:
         return default
-    global_raw = policies.get('*')
-    if global_raw is not None:
-        try:
-            global_policy = AIBuddyToolPolicy(str(global_raw).strip().lower())
-        except ValueError:
-            global_policy = None
-        if global_policy == AIBuddyToolPolicy.deny:
-            return AIBuddyToolPolicy.deny
+    global_policy = normalize_tool_policy(policies.get('*'))
+    if global_policy == AIBuddyToolPolicy.deny:
+        return AIBuddyToolPolicy.deny
     candidates = [tool_name]
     if '_' in tool_name:
         candidates.append(tool_name.rsplit('_', 1)[-1])
@@ -56,19 +54,10 @@ def resolve_tool_policy(
         if len(parts) >= 3:
             candidates.append(parts[-1])
     for name in candidates:
-        raw = policies.get(name) or policies.get(name.lower())
-        if raw is None:
-            continue
-        try:
-            return AIBuddyToolPolicy(str(raw).strip().lower())
-        except ValueError:
-            continue
-    if global_raw is not None:
-        try:
-            return AIBuddyToolPolicy(str(global_raw).strip().lower())
-        except ValueError:
-            return default
-    return default
+        policy = normalize_tool_policy(policies.get(name) or policies.get(name.lower()))
+        if policy is not None:
+            return policy
+    return global_policy or default
 
 
 def is_mcp_tool(tool_def: ToolDefinition) -> bool:

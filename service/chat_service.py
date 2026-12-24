@@ -4,7 +4,6 @@ import anyio
 
 from ag_ui.core import RunAgentInput, ToolMessage, UserMessage
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import StreamingResponse
 
 from backend.common.context import ctx
@@ -23,7 +22,6 @@ from backend.plugin.ai_buddy.schema.chat import (
     AIBuddyChatForwardedPropsParam,
     AIBuddyForwardedPropsParam,
 )
-from backend.plugin.ai_buddy.security.permission_resolver import merge_tool_policies
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 from backend.plugin.ai_buddy.service.media_service import dump_model_message_payloads, encode_model_message_payloads
 from backend.plugin.ai_buddy.service.message_converter import (
@@ -38,8 +36,8 @@ from backend.plugin.ai_buddy.utils.turn_context import build_turn_context
 class AIBuddyChatService:
     """AI 聊天服务类"""
 
+    @staticmethod
     async def run_completion(  # ruff: ignore[complex-structure]
-        self,
         *,
         user_id: int,
         run_input: RunAgentInput,
@@ -87,7 +85,7 @@ class AIBuddyChatService:
                     await ai_buddy_conversation_service.get_owned_conversation(
                         db=db, conversation_id=forwarded_props.quote.conversation_id, user_id=user_id
                     )
-                forwarded_props = await self._resolve_tool_policies(
+                forwarded_props = await ai_buddy_permission_service.resolve_chat_policies(
                     db=db,
                     user_id=user_id,
                     is_superuser=ctx.is_superuser,
@@ -146,21 +144,6 @@ class AIBuddyChatService:
                     origin=origin,
                 )
                 turn_context = build_turn_context(forwarded_props=forwarded_props, origin=origin)
-                if isinstance(forwarded_props, AIBuddyChatForwardedPropsParam):
-                    forwarded_props = await self._resolve_tool_policies(
-                        db=session,
-                        user_id=user_id,
-                        is_superuser=ctx.is_superuser,
-                        forwarded_props=forwarded_props,
-                    )
-                    run_context = replace(
-                        run_context,
-                        forwarded_props=forwarded_props,
-                        run_input=run_context.run_input.model_copy(
-                            update={'forwarded_props': forwarded_props.model_dump(mode='json')}
-                        ),
-                    )
-                    turn_context = build_turn_context(forwarded_props=forwarded_props, origin=origin)
                 followup = None
                 if followup_id is not None:
                     followup = await ai_buddy_follow_up_dao.get(session, followup_id)
@@ -326,40 +309,6 @@ class AIBuddyChatService:
             forwarded_props=obj.forwarded_props,
             accept=accept,
             empty_message_error='当前轮用户消息不能为空',
-        )
-
-    @staticmethod
-    async def _resolve_tool_policies(
-        *,
-        db: AsyncSession,
-        user_id: int,
-        is_superuser: bool,
-        forwarded_props: AIBuddyChatForwardedPropsParam,
-    ) -> AIBuddyChatForwardedPropsParam:
-        """
-        合并服务端工具权限预设与本轮显式策略
-
-        :param db: 数据库会话
-        :param user_id: 用户 ID
-        :param is_superuser: 是否为超级管理员
-        :param forwarded_props: 本轮扩展参数
-        :return:
-        """
-        if forwarded_props.permission_profile_id is None:
-            return forwarded_props
-        profile_policies = await ai_buddy_permission_service.resolve_runtime_policies(
-            db=db,
-            profile_id=forwarded_props.permission_profile_id,
-            user_id=user_id,
-            is_superuser=is_superuser,
-        )
-        return forwarded_props.model_copy(
-            update={
-                'tool_policies': merge_tool_policies(
-                    profile_policies=profile_policies,
-                    runtime_policies=forwarded_props.tool_policies,
-                )
-            }
         )
 
 

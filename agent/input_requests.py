@@ -5,7 +5,7 @@ import time
 
 from collections.abc import Awaitable, Callable
 from operator import itemgetter
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
@@ -120,7 +120,15 @@ async def resolve_input_request(*, conversation_id: str, request_id: str, obj: R
         raise errors.ConflictError(msg='输入请求已处理或生成任务已结束')
     response: dict[str, Any] = {}
     if not obj.cancelled:
-        if record['kind'] == AIBuddyInputRequestKind.secret:
+        if record['kind'] == AIBuddyInputRequestKind.local_sandbox:
+            answers = obj.answers or {}
+            output = answers.get('output')
+            use_cloud = record.get('cloud_available') is True and answers == {'use_cloud': 'yes'}
+            has_output = set(answers) == {'output'} and isinstance(output, str) and 0 < len(output) <= 18000
+            if obj.secret is not None or not (use_cloud or has_output):
+                raise errors.RequestError(msg='本地沙箱结果无效')
+            response['answers'] = answers
+        elif record['kind'] == AIBuddyInputRequestKind.secret:
             value = obj.secret.get_secret_value() if obj.secret else ''
             if not value or len(value) > 16000 or obj.answers is not None:
                 raise errors.RequestError(msg='请输入当前请求所需的密钥')
@@ -157,10 +165,12 @@ async def list_input_requests(*, conversation_id: str) -> list[dict[str, Any]]:
     owner = await client.get(shared_chat_run_store._key(conversation_id, 'owner'))
     if not owner or await client.exists(shared_chat_run_store._key(conversation_id, 'cancel')):
         return []
+    request_ids = await client.smembers(_index_key(conversation_id))
+    if not request_ids:
+        return []
+    keys = [_key(conversation_id, item.decode() if isinstance(item, bytes) else item) for item in request_ids]
     result = []
-    for raw_id in await client.smembers(_index_key(conversation_id)):
-        request_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
-        raw = await client.get(_key(conversation_id, request_id))
+    for raw in await client.mget(keys):
         if not raw:
             continue
         record = json.loads(raw)
@@ -177,6 +187,7 @@ async def wait_for_input(
     emit: Callable[[dict[str, Any]], Awaitable[None]],
     tool_call_id: str | None = None,
     secret: dict[str, str] | None = None,
+    local_command: tuple[Literal['sh', 'powershell'], str, bool] | None = None,
 ) -> dict[str, Any] | SecretStr | None:
     """
     等待同一运行的真实输入，密钥仅交给受信调用者一次
@@ -187,9 +198,17 @@ async def wait_for_input(
     :param emit: 事件回调
     :param tool_call_id: 工具调用 ID
     :param secret: 是否包含敏感内容
+    :param local_command: 桌面端命令语法、命令和本轮能否请求云端执行
     :return:
     """
-    if not secret and (not questions or len(questions) > 10 or len({item.id for item in questions}) != len(questions)):
+    kind = AIBuddyInputRequestKind.secret if secret else AIBuddyInputRequestKind.questions
+    if local_command is not None:
+        if secret or questions:
+            raise errors.RequestError(msg='本地沙箱命令无效')
+        kind = AIBuddyInputRequestKind.local_sandbox
+    if kind == AIBuddyInputRequestKind.questions and (
+        not questions or len(questions) > 10 or len({item.id for item in questions}) != len(questions)
+    ):
         raise errors.RequestError(msg='问题数量或 ID 无效')
     client = shared_chat_run_store.client
     owner_key = shared_chat_run_store._key(conversation_id, 'owner')
@@ -203,7 +222,12 @@ async def wait_for_input(
     record = {
         'request_id': request_id,
         'run_id': run_id,
-        'kind': AIBuddyInputRequestKind.secret if secret else AIBuddyInputRequestKind.questions,
+        'kind': kind,
+        **(
+            {'shell': local_command[0], 'command': local_command[1], 'cloud_available': local_command[2]}
+            if local_command
+            else {}
+        ),
         'status': AIBuddyInputRequestStatus.pending,
         'title': title[:2000],
         'questions': [item.model_dump() for item in questions],

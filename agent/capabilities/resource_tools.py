@@ -4,14 +4,13 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import ValidationError
 from pydantic_ai import RunContext
 from pydantic_ai.capabilities import Capability
-from pydantic_ai.toolsets import FunctionToolset
 
 from backend.common.enums import StatusType
 from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.artifact_scanner import artifact_scan_notice, scan_artifact
-from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
+from backend.plugin.ai_buddy.agent.capabilities.base import build_function_toolset, function_tools_allowed
 from backend.plugin.ai_buddy.cron.schedule import next_run_time
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
 from backend.plugin.ai_buddy.enums import AIBuddyAssistantCategory, AIBuddyChatGenerationType, AIBuddyOrigin
@@ -65,17 +64,20 @@ def build_resource_tools_capability(ctx: CapabilityContext) -> CapabilityResult:
     ):
         return CapabilityResult(capability=None)
 
-    toolset: FunctionToolset[ChatAgentDeps] = FunctionToolset[ChatAgentDeps]()
-    toolset.tool(list_resources)
-    toolset.tool(create_cron)
-    toolset.tool(set_cron_enabled)
-    toolset.tool(delete_cron)
-    toolset.tool(create_assistant)
-    toolset.tool(update_assistant)
-    toolset.tool(create_expert)
-    toolset.tool(update_expert)
-    toolset.tool(create_skill)
-    toolset.tool(update_skill)
+    toolset = build_function_toolset(
+        read_only=(list_resources,),
+        sequential=(
+            create_cron,
+            set_cron_enabled,
+            delete_cron,
+            create_assistant,
+            update_assistant,
+            create_expert,
+            update_expert,
+            create_skill,
+            update_skill,
+        ),
+    )
     return CapabilityResult(
         capability=Capability(
             id='resource-tools',

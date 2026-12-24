@@ -78,7 +78,32 @@ where "key" in (
     'AI_BUDDY_AGENT_DURABILITY_ENABLED',
     'AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED',
     'AI_BUDDY_AGENT_DURABILITY_RECOVERY_INTERVAL_SECONDS',
-    'AI_BUDDY_AGENT_DURABILITY_STALE_SECONDS'
+    'AI_BUDDY_AGENT_DURABILITY_STALE_SECONDS',
+    'AI_BUDDY_KEENABLE_API_KEY',
+    'AI_BUDDY_KNOWLEDGE_MAX_FILES',
+    'AI_BUDDY_KNOWLEDGE_MAX_TOTAL_BYTES',
+    'AI_BUDDY_KNOWLEDGE_MAX_PDF_PAGES',
+    'AI_BUDDY_KNOWLEDGE_MAX_IMAGES',
+    'AI_BUDDY_KNOWLEDGE_MAX_IMAGE_BYTES',
+    'AI_BUDDY_KNOWLEDGE_MAX_IMAGE_PIXELS',
+    'AI_BUDDY_OCR_TIMEOUT_SECONDS',
+    'AI_BUDDY_AGENT_FALLBACK_MODELS',
+    'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED',
+    'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX',
+    'AI_BUDDY_AGENT_SUBAGENT_REQUEST_LIMIT',
+    'AI_BUDDY_AGENT_SUBAGENT_TOOL_CALLS_LIMIT',
+    'AI_BUDDY_AGENT_SUBAGENT_TOKEN_LIMIT'
+);
+
+select setval(
+    pg_get_serial_sequence('sys_menu', 'id'),
+    coalesce((select id from sys_menu where id > 0 order by id desc limit 1), 0) + 1,
+    false
+);
+select setval(
+    pg_get_serial_sequence('sys_config', 'id'),
+    coalesce((select id from sys_config where id > 0 order by id desc limit 1), 0) + 1,
+    false
 );
 
 drop table if exists ai_buddy_memory_operation;
@@ -109,8 +134,6 @@ drop table if exists ai_buddy_model;
 drop table if exists ai_buddy_provider;
 drop table if exists ai_buddy_mcp;
 drop table if exists ai_buddy_project;
-
-select setval(pg_get_serial_sequence('sys_menu', 'id'), coalesce(max(id), 0) + 1, true) from sys_menu;
 
 drop table if exists ai_buddy_workspace_file;
 drop table if exists ai_buddy_workspace;

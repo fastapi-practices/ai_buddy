@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from backend.plugin.ai_buddy.enums import AIBuddyToolPolicy
 
 
-def _normalize_policy(value: str | AIBuddyToolPolicy | None) -> AIBuddyToolPolicy | None:
+def normalize_tool_policy(value: str | AIBuddyToolPolicy | None) -> AIBuddyToolPolicy | None:
     """
     将原始策略转换为枚举
 
@@ -34,10 +34,10 @@ def merge_tool_policies(
     :return:
     """
     profile = {
-        key: value for key, raw in (profile_policies or {}).items() if (value := _normalize_policy(raw)) is not None
+        key: value for key, raw in (profile_policies or {}).items() if (value := normalize_tool_policy(raw)) is not None
     }
     runtime = {
-        key: value for key, raw in (runtime_policies or {}).items() if (value := _normalize_policy(raw)) is not None
+        key: value for key, raw in (runtime_policies or {}).items() if (value := normalize_tool_policy(raw)) is not None
     }
     merged: dict[str, AIBuddyToolPolicy] = {}
     for tool_name in {key for key in profile if key != '*'} | {key for key in runtime if key != '*'}:

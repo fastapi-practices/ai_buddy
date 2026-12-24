@@ -5,7 +5,7 @@ from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.crud.helpers import orm_values
+from backend.plugin.ai_buddy.crud.helpers import created_model, orm_values
 from backend.plugin.ai_buddy.enums import AIBuddyPermissionMatchKind
 from backend.plugin.ai_buddy.model.permission_profile import AIBuddyPermissionProfile
 from backend.plugin.ai_buddy.model.permission_rule import AIBuddyPermissionRule
@@ -78,7 +78,7 @@ class CRUDAIBuddyPermissionProfile(CRUDPlus[AIBuddyPermissionProfile]):
         :param builtin: 是否系统内置
         :return:
         """
-        filters: dict[str, object] = {'deleted': 0}
+        filters: dict[str, Any] = {'deleted': 0}
         if user_id is not None:
             filters['user_id__in'] = visible_owner_ids(user_id)
         if name is not None:
@@ -106,7 +106,7 @@ class CRUDAIBuddyPermissionProfile(CRUDPlus[AIBuddyPermissionProfile]):
         :param builtin: 是否系统内置
         :return:
         """
-        filters: dict[str, object] = {'deleted': 0}
+        filters: dict[str, Any] = {'deleted': 0}
         if user_id is not None:
             filters['user_id__in'] = visible_owner_ids(user_id)
         if status is not None:
@@ -125,7 +125,7 @@ class CRUDAIBuddyPermissionProfile(CRUDPlus[AIBuddyPermissionProfile]):
         """
         profile = AIBuddyPermissionProfile(**values)
         rows = await self.bulk_create_models(db, [orm_values(profile)], flush=True)
-        return rows[0]
+        return created_model(rows)
 
     async def update(self, db: AsyncSession, pk: int, values: dict[str, Any]) -> int:
         """

@@ -9,8 +9,8 @@ from backend.plugin.ai_buddy.agent.artifact_scanner import scan_artifact
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
 from backend.plugin.ai_buddy.agent.capabilities.sandbox_tools import sandbox_tools_enabled
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
 from backend.plugin.ai_buddy.model import AIBuddySkill
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.service.skill_service import ai_buddy_skill_service
 from backend.plugin.ai_buddy.utils.skill_parser import skill_file_guidance, skill_markdown_body
 
@@ -79,7 +79,7 @@ async def build_skills_capability(ctx: CapabilityContext) -> Sequence[Capability
     """
     if ctx.user_id is None:
         return ()
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
         return ()
 
     executable = sandbox_tools_enabled(ctx)

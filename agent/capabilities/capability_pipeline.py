@@ -1,11 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AsyncExitStack
 from typing import Any
 
 from pydantic_ai.capabilities import (
     AbstractCapability,
     Caching,
     IncludeToolReturnSchemas,
-    Instrumentation,
     ModelFallback,
     RaiseContentFilterError,
     ReinjectSystemPrompt,
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.exception import errors
 from backend.core.conf import settings
+from backend.plugin.ai_buddy.agent.capabilities.base import build_instrumentation
 from backend.plugin.ai_buddy.agent.capabilities.capability_registry import (
     build_profile_capabilities,
     resolve_capability_mode,
@@ -30,6 +31,7 @@ from backend.plugin.ai_buddy.agent.capabilities.extensions import build_extensio
 from backend.plugin.ai_buddy.agent.delegation import BuddyDelegationReports
 from backend.plugin.ai_buddy.agent.durability.config import (
     DURABILITY_AGENT_NAME,
+    build_recovery_metadata,
     durability_enabled,
     step_persistence_enabled,
 )
@@ -37,14 +39,13 @@ from backend.plugin.ai_buddy.agent.step_store import BuddyStepPersistence, ai_bu
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
-    AIBuddyChatGenerationType,
     AIBuddyChatThinkingType,
     AIBuddyModelCapability,
     AIBuddyOrigin,
     AIBuddyProviderType,
 )
 from backend.plugin.ai_buddy.provider.base import ProviderAdapter
-from backend.plugin.ai_buddy.schema.chat import AIBuddyForwardedPropsParam
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam, AIBuddyForwardedPropsParam
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 
 _TOOL_EXECUTOR = ThreadPoolExecutor(
@@ -55,6 +56,7 @@ _TOOL_EXECUTOR = ThreadPoolExecutor(
 async def assemble_capabilities(
     *,
     db: AsyncSession,
+    exit_stack: AsyncExitStack,
     adapter: ProviderAdapter,
     forwarded_props: AIBuddyForwardedPropsParam,
     user_id: int | None,
@@ -74,6 +76,7 @@ async def assemble_capabilities(
     按顺序运行 capability 构建器并校验能力组合
 
     :param db: 数据库会话
+    :param exit_stack: 会话关闭时释放能力使用的客户端
     :param adapter: 供应商适配器
     :param forwarded_props: 聊天扩展参数
     :param user_id: 用户 ID
@@ -104,15 +107,14 @@ async def assemble_capabilities(
 
     mode = resolve_capability_mode(forwarded_props)
     capabilities: list[AbstractCapability[Any]] = []
-    text = forwarded_props.generation_type == AIBuddyChatGenerationType.text
-    thinking = forwarded_props.thinking
+    thinking = forwarded_props.thinking if isinstance(forwarded_props, AIBuddyChatForwardedPropsParam) else None
     if thinking is not None and AIBuddyModelCapability.thinking in catalog_capabilities:
-        thinking_effort = False if thinking == AIBuddyChatThinkingType.off else thinking
+        thinking_effort = False if thinking == AIBuddyChatThinkingType.off else thinking.value
         capabilities.append(Thinking(thinking_effort))
     capabilities.append(RaiseContentFilterError())
     if fallback_models:
         capabilities.append(ModelFallback(*fallback_models))
-    if text:
+    if isinstance(forwarded_props, AIBuddyChatForwardedPropsParam):
         capabilities.append(Caching(forwarded_props.cache_enabled))
         if forwarded_props.background_subagents_enabled and conversation_id and mode != AIBuddyAgentMode.chat:
             capabilities.append(BuddyDelegationReports(conversation_id=conversation_id))
@@ -123,20 +125,23 @@ async def assemble_capabilities(
             DetectLoops(),
         ))
         if step_persistence_enabled(forwarded_props):
+            capture = durability_enabled(forwarded_props)
             capabilities.append(
                 BuddyStepPersistence(
                     store=ai_buddy_step_store,
                     agent_name=DURABILITY_AGENT_NAME,
-                    capture_frontier=durability_enabled(forwarded_props),
+                    capture_frontier=capture,
+                    metadata=build_recovery_metadata(forwarded_props) if capture else {},
                 )
             )
         if settings.AI_BUDDY_AGENT_INCLUDE_TOOL_RETURN_SCHEMAS:
             capabilities.append(IncludeToolReturnSchemas())
     if settings.AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED:
-        capabilities.append(Instrumentation())
+        capabilities.append(build_instrumentation())
 
     context = CapabilityContext(
         db=db,
+        exit_stack=exit_stack,
         adapter=adapter,
         forwarded_props=forwarded_props,
         user_id=user_id,

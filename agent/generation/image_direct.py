@@ -121,7 +121,7 @@ def build_direct_image_generation_settings(
     resolution = _XAI_RESOLUTION_BY_SIZE.get(forwarded_props.size or '')
     if provider == AIBuddyProviderType.xai and resolution is not None:
         settings['xai_resolution'] = resolution
-    return settings
+    return ImageGenerationSettings(**settings)
 
 
 @dataclass

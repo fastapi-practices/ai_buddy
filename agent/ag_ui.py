@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, override
 
 import jsonpatch
@@ -20,13 +20,13 @@ from ag_ui.core import (
 )
 from pydantic import TypeAdapter
 from pydantic_ai import CapabilityEvent
-from pydantic_ai.messages import TextPart
+from pydantic_ai.messages import FunctionToolResultEvent, TextPart
 from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
 
 from backend.plugin.ai_buddy.agent.capabilities.user_input import BuddyUserInputEvent
 from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps
 from backend.plugin.ai_buddy.utils.ag_ui import encode_ag_ui_event
-from backend.plugin.ai_buddy.utils.citation import text_part_citations
+from backend.plugin.ai_buddy.utils.citation import project_search_result, text_part_citations
 from backend.plugin.ai_buddy.utils.run_error import build_run_error_payload
 
 
@@ -37,7 +37,7 @@ def lifecycle_payload(event: CapabilityEvent) -> tuple[str, dict[str, Any]] | No
     :param event: 事件数据
     :return:
     """
-    if event.kind == 'buddy_input.request':
+    if isinstance(event, BuddyUserInputEvent):
         return 'buddy.user_input', dict(event.request)
     if event.kind.startswith('planning.'):
         name = 'buddy.planning'
@@ -55,7 +55,7 @@ def lifecycle_payload(event: CapabilityEvent) -> tuple[str, dict[str, Any]] | No
 
 
 @dataclass
-class BuddyAGUIEventStream(AGUIEventStream):
+class BuddyAGUIEventStream(AGUIEventStream[ChatAgentDeps, Any]):
     """保留官方协议行为并显式转发可展示的能力事件"""
 
     lifecycle_events: list[dict[str, Any]] = field(default_factory=list)
@@ -103,7 +103,9 @@ class BuddyAGUIEventStream(AGUIEventStream):
             case StateSnapshotEvent() if self.deps is not None:
                 self.deps.state = deepcopy(event.snapshot)
             case StateDeltaEvent() if self.deps is not None:
-                self.deps.state = jsonpatch.apply_patch(self.deps.state, event.delta, in_place=False)
+                # AG-UI 1.0 的操作是模型，JSON Patch 需要包含 from 等原始字段名的字典
+                delta = event.model_dump(mode='json', by_alias=True)['delta']
+                self.deps.state = jsonpatch.apply_patch(self.deps.state, delta, in_place=False)
             case ActivitySnapshotEvent():
                 if event.replace is not False or event.message_id not in self.activities:
                     self.activities[event.message_id] = ActivityMessage(
@@ -111,11 +113,21 @@ class BuddyAGUIEventStream(AGUIEventStream):
                     )
             case ActivityDeltaEvent():
                 activity = self.activities[event.message_id]
-                content = jsonpatch.apply_patch(activity.content, event.patch, in_place=False)
+                patch = event.model_dump(mode='json', by_alias=True)['patch']
+                content = jsonpatch.apply_patch(activity.content, patch, in_place=False)
                 self.activities[event.message_id] = ActivityMessage(
                     id=activity.id, activity_type=event.activity_type, content=content
                 )
         return encode_ag_ui_event(event)
+
+    @override
+    async def handle_function_tool_result(self, event: FunctionToolResultEvent) -> AsyncIterator[BaseEvent]:
+        """将搜索来源随工具结果发送给客户端"""
+        part = project_search_result(event.part)
+        if part is not event.part:
+            event = replace(event, part=part)
+        async for item in super().handle_function_tool_result(event):
+            yield item
 
     @override
     async def handle_text_end(self, part: TextPart, followed_by_text: bool = False) -> AsyncIterator[BaseEvent]:
@@ -183,7 +195,7 @@ class BuddyAGUIEventStream(AGUIEventStream):
 
 
 @dataclass
-class BuddyAGUIAdapter(AGUIAdapter):
+class BuddyAGUIAdapter(AGUIAdapter[ChatAgentDeps, Any]):
     """为同一次运行共享能力事件记录"""
 
     lifecycle_events: list[dict[str, Any]] = field(default_factory=list)

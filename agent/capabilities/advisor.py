@@ -6,7 +6,7 @@ from backend.common.exception import errors
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed, native_builtin_allowed
 from backend.plugin.ai_buddy.agent.models import auxiliary_model_name, bind_auxiliary_model, validate_auxiliary_model
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 
 
 async def build_advisor_capability(ctx: CapabilityContext) -> list[CapabilityResult]:
@@ -16,10 +16,10 @@ async def build_advisor_capability(ctx: CapabilityContext) -> list[CapabilityRes
     :param ctx: 能力构建上下文
     :return:
     """
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
+        return []
     advisor_model = (ctx.forwarded_props.advisor_model or '').strip()
     if not advisor_model:
-        return []
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
         return []
 
     advisor_name = auxiliary_model_name(ctx, advisor_model)

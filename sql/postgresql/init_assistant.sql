@@ -1150,4 +1150,8 @@ where not exists (
     select 1 from ai_buddy_assistant where user_id = 0 and name = '本地探店' and deleted = 0
 );
 
-select setval(pg_get_serial_sequence('ai_buddy_assistant', 'id'), coalesce(max(id), 0) + 1, true) from ai_buddy_assistant;
+select setval(
+    pg_get_serial_sequence('ai_buddy_assistant', 'id'),
+    coalesce((select id from ai_buddy_assistant where id > 0 order by id desc limit 1), 0) + 1,
+    false
+);

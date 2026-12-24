@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from ag_ui.core import Message, RunAgentInput, Tool, ToolMessage, UserMessage
 from pydantic import TypeAdapter
@@ -153,6 +153,25 @@ def record_deferred_tool_requests(*, result: AgentRunResult[Any], tools: Sequenc
         }
         if message_calls:
             message.metadata = {**(message.metadata or {}), 'ag_ui_frontend_tool_calls': message_calls}
+
+
+def split_frontend_tools(tools: Sequence[Tool]) -> tuple[list[Tool], Literal['sh', 'powershell'] | None]:
+    """
+    提取桌面端声明的命令语法，避免适配器重复注册由后端管理审批的 local_shell
+
+    :param tools: AG-UI 客户端声明的工具
+    :return:
+    """
+    frontend_tools = []
+    shell = None
+    for tool in tools:
+        if tool.name != 'local_shell':
+            frontend_tools.append(tool)
+            continue
+        syntax = (tool.metadata or {}).get('shell')
+        if syntax in ('sh', 'powershell'):
+            shell = syntax
+    return frontend_tools, shell
 
 
 def build_frontend_tool_results(

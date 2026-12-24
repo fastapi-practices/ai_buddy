@@ -26,6 +26,7 @@ from backend.plugin.ai_buddy.agent.ag_ui import BuddyAGUIAdapter
 from backend.plugin.ai_buddy.agent.inputs import (
     build_frontend_tool_results,
     record_deferred_tool_requests,
+    split_frontend_tools,
     validate_deferred_tool_results,
 )
 from backend.plugin.ai_buddy.agent.persistence import (
@@ -400,13 +401,16 @@ async def build_streaming_response(
     claimed = False
     try:
         frontend_tool_results = build_frontend_tool_results(run_input=run_input, message_history=message_history)
-        # 用户输入已经入库，前端工具结果通过 deferred_tool_results 继续运行
-        stream_run_input = run_input.model_copy(update={'messages': []})
+        frontend_tools, desktop_shell = split_frontend_tools(run_input.tools or ())
         deps = ChatAgentDeps(
             user_id=user_id,
             conversation_id=resolved_conversation_id,
             assistant_message_id=persistence.assistant_message_id,
+            desktop_shell=desktop_shell,
+            has_frontend_tools=bool(frontend_tools),
         )
+        # 用户输入已经入库，前端工具结果通过 deferred_tool_results 继续运行
+        stream_run_input = run_input.model_copy(update={'messages': [], 'tools': frontend_tools})
         adapter = BuddyAGUIAdapter(
             agent=agent,
             run_input=stream_run_input,
@@ -427,7 +431,7 @@ async def build_streaming_response(
                 message_history=message_history, results=deferred_tool_results
             )
 
-        lifecycle = build_persisted_lifecycle(persistence=persistence, tools=stream_run_input.tools)
+        lifecycle = build_persisted_lifecycle(persistence=persistence, tools=frontend_tools)
         event_stream_handler = adapter.build_event_stream()
         response_headers = dict(event_stream_handler.response_headers or {})
         claimed = await shared_chat_run_store.claim(

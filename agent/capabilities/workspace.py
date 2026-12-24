@@ -2,7 +2,7 @@ from pydantic_ai.capabilities import Capability
 
 from backend.common.exception import errors
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.service.artifact_service import ai_buddy_artifact_service
 from backend.plugin.ai_buddy.service.knowledge_service import ai_buddy_knowledge_service
 
@@ -14,10 +14,10 @@ async def build_workspace_capability(ctx: CapabilityContext) -> CapabilityResult
     :param ctx: 能力构建上下文
     :return:
     """
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
+        return CapabilityResult(capability=None)
     workspace_ref = ctx.forwarded_props.workspace_ref
     if ctx.user_id is None or workspace_ref is None:
-        return CapabilityResult(capability=None)
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
         return CapabilityResult(capability=None)
     if workspace_ref.kind == 'skill':
         return CapabilityResult(capability=None)

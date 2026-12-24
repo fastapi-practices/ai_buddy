@@ -13,7 +13,6 @@ from pydantic_ai.output import OutputContext
 from pydantic_ai_harness.sub_agents import DelegationReports, DelegationTaskEvent, DelegationTasks
 
 from backend.database.redis import redis_client
-from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps
 from backend.plugin.ai_buddy.service.delegation_service import ai_buddy_delegation_service
 
 
@@ -37,13 +36,13 @@ class BuddyDelegationReports(DelegationReports):
         :return:
         """
         super().__init__(DelegationTasks(observer=self.observe), conversation_id=conversation_id)
-        self.context: RunContext[ChatAgentDeps] | None = None
+        self.context: RunContext[object] | None = None
         self.active = False
         self.key = ''
         self.last_snapshot = ''
         self.changed = asyncio.Event()
 
-    async def wrap_run(self, ctx: RunContext[ChatAgentDeps], *, handler: WrapRunHandler) -> AgentRunResult[Any]:
+    async def wrap_run(self, ctx: RunContext[object], *, handler: WrapRunHandler) -> AgentRunResult[object]:
         """
         关闭所有子任务后再释放主模型和工作区
 
@@ -51,6 +50,8 @@ class BuddyDelegationReports(DelegationReports):
         :param handler: SDK 运行处理器
         :return:
         """
+        if not ctx.run_id:
+            raise RuntimeError('子任务委派缺少运行 ID')
         self.context = ctx
         self.key = ai_buddy_delegation_service.key(conversation_id=self.conversation_id, run_id=ctx.run_id)
         self.active = True
@@ -72,7 +73,7 @@ class BuddyDelegationReports(DelegationReports):
 
     async def after_output_process(
         self,
-        ctx: RunContext[ChatAgentDeps],
+        ctx: RunContext[object],
         *,
         output_context: OutputContext,
         output: object,
@@ -109,9 +110,9 @@ class BuddyDelegationReports(DelegationReports):
 
     async def publish(self) -> None:
         """向界面和跨进程控制通道发布同一份状态"""
-        if self.context is None:
+        if self.context is None or not self.context.run_id:
             return
-        tasks = [
+        tasks: list[dict[str, Any]] = [
             {
                 'task_id': task.id,
                 'agent_name': task.agent_name,
@@ -128,13 +129,13 @@ class BuddyDelegationReports(DelegationReports):
         if snapshot != self.last_snapshot:
             await redis_client.set(self.key, snapshot, ex=3600)
             self.last_snapshot = snapshot
-            await self.context.emit(BuddyDelegationChanged(**payload))
+            await self.context.emit(BuddyDelegationChanged(run_id=self.context.run_id, active=self.active, tasks=tasks))
 
     async def control(self) -> None:
         """串行处理本轮引导与停止命令并返回确认"""
         while True:
             raw = await redis_client.lpop(f'{self.key}:commands')
-            if raw is None:
+            if not isinstance(raw, str | bytes):
                 await asyncio.sleep(0.1)
                 continue
             command = json.loads(raw)

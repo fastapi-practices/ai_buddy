@@ -1,13 +1,13 @@
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.capabilities import Toolset
-from pydantic_ai.toolsets import FunctionToolset
 
 from backend.common.exception import errors
 from backend.database.db import async_db_session
-from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
+from backend.plugin.ai_buddy.agent.capabilities.base import build_function_toolset, function_tools_allowed
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
-from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyArtifactKind, AIBuddyChatGenerationType
+from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyArtifactKind
 from backend.plugin.ai_buddy.schema.artifact import CreateAIBuddyArtifactParam, UpdateAIBuddyArtifactParam
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.service.artifact_service import ai_buddy_artifact_service
 from backend.plugin.ai_buddy.service.knowledge_service import ai_buddy_knowledge_service
 from backend.plugin.ai_buddy.service.skill_service import ai_buddy_skill_service
@@ -26,7 +26,7 @@ def build_workspace_tools_capability(ctx: CapabilityContext) -> CapabilityResult
     """
     if ctx.user_id is None:
         return CapabilityResult(capability=None)
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
         return CapabilityResult(capability=None)
     if not function_tools_allowed(
         adapter=ctx.adapter,
@@ -35,14 +35,10 @@ def build_workspace_tools_capability(ctx: CapabilityContext) -> CapabilityResult
     ):
         return CapabilityResult(capability=None)
 
-    toolset: FunctionToolset[ChatAgentDeps] = FunctionToolset[ChatAgentDeps]()
-    toolset.tool(search_knowledge, metadata={'read_only': True})
-    toolset.tool(get_knowledge, metadata={'read_only': True})
-    toolset.tool(read_skill_file, metadata={'read_only': True})
-    toolset.tool(list_artifacts, metadata={'read_only': True})
-    toolset.tool(get_artifact, metadata={'read_only': True})
-    if ctx.forwarded_props.agent_mode != AIBuddyAgentMode.chat:
-        toolset.tool(write_artifact)
+    toolset = build_function_toolset(
+        read_only=(search_knowledge, get_knowledge, read_skill_file, list_artifacts, get_artifact),
+        sequential=() if ctx.forwarded_props.agent_mode == AIBuddyAgentMode.chat else (write_artifact,),
+    )
     return CapabilityResult(
         capability=Toolset(toolset),
         introduces_function_tool_source=True,
@@ -108,7 +104,7 @@ async def read_skill_file(
                 db=db, pk=skill_id, user_id=ctx.deps.user_id, path=path, offset=offset, limit=limit
             )
     except (errors.NotFoundError, errors.RequestError) as exc:
-        raise ModelRetry(exc.msg) from exc
+        raise ModelRetry(exc.msg or '技能文件读取失败') from exc
 
 
 async def list_artifacts(ctx: RunContext[ChatAgentDeps]) -> str:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from backend.plugin.ai_buddy.enums import (
     AIBuddyAgentMode,
@@ -116,6 +117,8 @@ class ChatAgentDeps:
     state: dict[str, Any] = field(default_factory=dict)
     publish_user_input: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     assistant_message_id: int | None = None
+    desktop_shell: Literal['sh', 'powershell'] | None = None
+    has_frontend_tools: bool = False
 
 
 @dataclass(slots=True)
@@ -160,6 +163,7 @@ class CapabilityContext:
     catalog_capabilities: frozenset[AIBuddyModelCapability] = frozenset()
     origin: AIBuddyOrigin = AIBuddyOrigin.web
     usage_source: AIBuddyUsageSource | None = None
+    exit_stack: AsyncExitStack = field(default_factory=AsyncExitStack, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

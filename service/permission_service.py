@@ -10,6 +10,7 @@ from backend.common.pagination import paging_data
 from backend.plugin.ai_buddy.crud.crud_permission import ai_buddy_permission_profile_dao, ai_buddy_permission_rule_dao
 from backend.plugin.ai_buddy.enums import AIBuddyPermissionMatchKind, AIBuddyToolPolicy
 from backend.plugin.ai_buddy.model.permission_profile import AIBuddyPermissionProfile
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.schema.permission import (
     CopyAIBuddyPermissionProfileParam,
     CreateAIBuddyPermissionProfileParam,
@@ -18,6 +19,7 @@ from backend.plugin.ai_buddy.schema.permission import (
     GetAIBuddyPermissionRuleDetail,
     UpdateAIBuddyPermissionProfileParam,
 )
+from backend.plugin.ai_buddy.security.permission_resolver import merge_tool_policies
 from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
 from backend.utils.timezone import timezone
 
@@ -62,9 +64,8 @@ class AIBuddyPermissionService:
             'enabled': rule.enabled,
         }
 
-    @classmethod
     def _normalize_rules(
-        cls,
+        self,
         *,
         rules: Sequence[CreateAIBuddyPermissionRuleParam],
     ) -> list[dict[str, Any]]:
@@ -77,7 +78,7 @@ class AIBuddyPermissionService:
         normalized: list[dict[str, Any]] = []
         seen: set[str] = set()
         for rule in rules:
-            item = cls._normalize_rule(rule=rule)
+            item = self._normalize_rule(rule=rule)
             tool_name = item['tool_name']
             if tool_name in seen:
                 raise errors.RequestError(msg=f'工具 {tool_name} 的规则重复')
@@ -111,24 +112,23 @@ class AIBuddyPermissionService:
         *,
         db: AsyncSession,
         profile_id: int,
-        rules: Sequence[CreateAIBuddyPermissionRuleParam],
+        rules: list[dict[str, Any]],
     ) -> None:
         """
         完整替换预设规则
 
         :param db: 数据库会话
         :param profile_id: 预设 ID
-        :param rules: 工具规则列表
+        :param rules: 规范化后的工具规则列表
         :return:
         """
-        normalized = AIBuddyPermissionService._normalize_rules(rules=rules)
         await ai_buddy_permission_rule_dao.delete_by_profile(db, profile_id)
-        if not normalized:
+        if not rules:
             return
         created_time = timezone.now()
         await ai_buddy_permission_rule_dao.create_many(
             db,
-            [{**rule, 'profile_id': profile_id, 'created_time': created_time} for rule in normalized],
+            [{**rule, 'profile_id': profile_id, 'created_time': created_time} for rule in rules],
         )
 
     @staticmethod
@@ -158,8 +158,8 @@ class AIBuddyPermissionService:
             raise errors.NotFoundError(msg='权限预设不存在')
         return profile
 
-    @staticmethod
     async def _get_manageable(
+        self,
         *,
         db: AsyncSession,
         pk: int,
@@ -175,7 +175,7 @@ class AIBuddyPermissionService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        profile = await AIBuddyPermissionService._get_visible(
+        profile = await self._get_visible(
             db=db,
             pk=pk,
             user_id=user_id,
@@ -211,8 +211,8 @@ class AIBuddyPermissionService:
             builtin=builtin,
         )
 
-    @staticmethod
     async def get(
+        self,
         *,
         db: AsyncSession,
         pk: int,
@@ -228,7 +228,7 @@ class AIBuddyPermissionService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        profile = await AIBuddyPermissionService._get_visible(
+        profile = await self._get_visible(
             db=db,
             pk=pk,
             user_id=user_id,
@@ -269,8 +269,8 @@ class AIBuddyPermissionService:
         )
         return await paging_data(db, profile_select)
 
-    @staticmethod
     async def create(
+        self,
         *,
         db: AsyncSession,
         obj: CreateAIBuddyPermissionProfileParam,
@@ -292,9 +292,10 @@ class AIBuddyPermissionService:
         name = obj.name.strip()
         if not name:
             raise errors.RequestError(msg='权限预设名称不能为空')
-        code = AIBuddyPermissionService._normalize_code(code=obj.code)
-        await AIBuddyPermissionService._ensure_code_unique(db=db, user_id=user_id, code=code)
+        code = self._normalize_code(code=obj.code)
+        await self._ensure_code_unique(db=db, user_id=user_id, code=code)
         description = obj.description.strip() if obj.description else None
+        rules = self._normalize_rules(rules=obj.rules)
         profile = await ai_buddy_permission_profile_dao.create(
             db,
             user_id=user_id,
@@ -305,11 +306,11 @@ class AIBuddyPermissionService:
             status=obj.status,
             sort=obj.sort,
         )
-        await AIBuddyPermissionService._replace_rules(db=db, profile_id=profile.id, rules=obj.rules)
+        await self._replace_rules(db=db, profile_id=profile.id, rules=rules)
         return profile
 
-    @staticmethod
     async def update(
+        self,
         *,
         db: AsyncSession,
         pk: int,
@@ -327,18 +328,17 @@ class AIBuddyPermissionService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        profile = await AIBuddyPermissionService._get_manageable(
+        profile = await self._get_manageable(
             db=db,
             pk=pk,
             user_id=user_id,
             is_superuser=is_superuser,
         )
-        if obj.rules is not None:
-            AIBuddyPermissionService._normalize_rules(rules=obj.rules)
+        rules = self._normalize_rules(rules=obj.rules) if obj.rules is not None else None
         values: dict[str, Any] = {}
         if obj.code is not None:
-            code = AIBuddyPermissionService._normalize_code(code=obj.code)
-            await AIBuddyPermissionService._ensure_code_unique(
+            code = self._normalize_code(code=obj.code)
+            await self._ensure_code_unique(
                 db=db,
                 user_id=profile.user_id,
                 code=code,
@@ -357,12 +357,12 @@ class AIBuddyPermissionService:
         if obj.sort is not None:
             values['sort'] = obj.sort
         count = await ai_buddy_permission_profile_dao.update(db, pk, values) if values else 1
-        if count > 0 and obj.rules is not None:
-            await AIBuddyPermissionService._replace_rules(db=db, profile_id=pk, rules=obj.rules)
+        if count > 0 and rules is not None:
+            await self._replace_rules(db=db, profile_id=pk, rules=rules)
         return count
 
-    @staticmethod
     async def delete(
+        self,
         *,
         db: AsyncSession,
         pk: int,
@@ -378,7 +378,7 @@ class AIBuddyPermissionService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        profile = await AIBuddyPermissionService._get_manageable(
+        profile = await self._get_manageable(
             db=db,
             pk=pk,
             user_id=user_id,
@@ -387,8 +387,8 @@ class AIBuddyPermissionService:
         await ai_buddy_permission_rule_dao.delete_by_profile(db, pk)
         return await ai_buddy_permission_profile_dao.delete(db, pk, profile.user_id)
 
-    @staticmethod
     async def copy(
+        self,
         *,
         db: AsyncSession,
         pk: int,
@@ -406,14 +406,14 @@ class AIBuddyPermissionService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        source = await AIBuddyPermissionService._get_visible(
+        source = await self._get_visible(
             db=db,
             pk=pk,
             user_id=user_id,
             is_superuser=is_superuser,
         )
-        code = AIBuddyPermissionService._normalize_code(code=obj.code)
-        await AIBuddyPermissionService._ensure_code_unique(db=db, user_id=user_id, code=code)
+        code = self._normalize_code(code=obj.code)
+        await self._ensure_code_unique(db=db, user_id=user_id, code=code)
         name = obj.name.strip() if obj.name else f'{source.name}（副本）'
         if not name:
             raise errors.RequestError(msg='权限预设名称不能为空')
@@ -452,8 +452,47 @@ class AIBuddyPermissionService:
         )
         return profile
 
-    @staticmethod
+    async def resolve_chat_policies(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        is_superuser: bool,
+        forwarded_props: AIBuddyChatForwardedPropsParam,
+        recovering: bool = False,
+    ) -> AIBuddyChatForwardedPropsParam:
+        """
+        为聊天、重新生成和中断恢复解析同一套工具策略
+
+        :param db: 数据库会话
+        :param user_id: 用户 ID
+        :param is_superuser: 是否为超级管理员
+        :param forwarded_props: 本轮扩展参数
+        :param recovering: 恢复时保留原有约束，并采用当前预设中更严格的规则
+        :return:
+        """
+        if forwarded_props.permission_profile_id is None:
+            return forwarded_props
+        profile = await self.resolve_runtime_policies(
+            db=db,
+            profile_id=forwarded_props.permission_profile_id,
+            user_id=user_id,
+            is_superuser=is_superuser,
+        )
+        runtime = forwarded_props.tool_policies or {}
+        policies = merge_tool_policies(profile_policies=profile, runtime_policies=runtime)
+        if recovering:
+            for name, policy in policies.items():
+                if policy == AIBuddyToolPolicy.deny:
+                    continue
+                current = profile.get(name, profile.get('*'))
+                saved = runtime.get(name, runtime.get('*'))
+                if AIBuddyToolPolicy.ask in (current, saved):
+                    policies[name] = AIBuddyToolPolicy.ask
+        return forwarded_props.model_copy(update={'tool_policies': policies})
+
     async def resolve_runtime_policies(
+        self,
         *,
         db: AsyncSession,
         profile_id: int,
@@ -469,7 +508,7 @@ class AIBuddyPermissionService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        profile = await AIBuddyPermissionService._get_visible(
+        profile = await self._get_visible(
             db=db,
             pk=profile_id,
             user_id=user_id,

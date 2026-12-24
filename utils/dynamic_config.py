@@ -13,7 +13,6 @@ from backend.plugin.ai_buddy.enums import (
 from backend.plugin.ai_buddy.utils.knowledge_reindex import schedule_reindex
 from backend.plugin.core import check_plugin_installed_async
 from backend.utils.dynamic_config import load_config, str_to_bool
-from backend.utils.serializers import select_list_serialize
 
 
 def _non_negative_int(value: str) -> int:
@@ -121,6 +120,9 @@ _AI_CONFIG_MAPPING: dict[str, Callable[[str], object]] = {
     'AI_BUDDY_AGENT_FALLBACK_MODELS': str,
     'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED': str_to_bool,
     'AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX': _positive_int,
+    'AI_BUDDY_AGENT_SUBAGENT_REQUEST_LIMIT': _positive_int,
+    'AI_BUDDY_AGENT_SUBAGENT_TOOL_CALLS_LIMIT': _positive_int,
+    'AI_BUDDY_AGENT_SUBAGENT_TOKEN_LIMIT': _positive_int,
     'AI_BUDDY_AGENT_DURABILITY_ENABLED': str_to_bool,
     'AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED': str_to_bool,
     'AI_BUDDY_AGENT_DURABILITY_RECOVERY_INTERVAL_SECONDS': _positive_int,
@@ -172,12 +174,7 @@ async def get_ai_buddy_config_snapshot(db: AsyncSession) -> tuple[StatusType, di
         raise ImportError('参数配置插件用法导入失败，请联系系统管理员') from e
 
     dynamic_config = await config_service.get_all(db=db, type=ConfigType.ai)
-    configs: dict[str, str] = {}
-    if dynamic_config:
-        rows = [item for item in dynamic_config if item is not None]
-        if rows:
-            config_list = select_list_serialize(rows) if hasattr(rows[0], '__table__') else rows
-            configs = {str(item['key']): item.get('value') or '' for item in config_list}
+    configs = {item.key: item.value or '' for item in dynamic_config if item is not None}
     status = StatusType.disable if configs.get('AI_BUDDY_CONFIG_STATUS', '1') == '0' else StatusType.enable
     for key in values:
         if key in configs:

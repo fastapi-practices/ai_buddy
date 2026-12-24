@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic_ai.toolsets import FunctionToolset
 
+from backend.plugin.ai_buddy.agent.capabilities.base import build_function_toolset
 from backend.plugin.ai_buddy.agent.capabilities.builtin_toolset import get_current_time
 from backend.plugin.ai_buddy.agent.capabilities.workspace_tools import (
     get_artifact,
@@ -74,7 +75,5 @@ SUBAGENT_TOOL_CATALOG: tuple[SubagentToolSpec, ...] = (
 
 def build_subagent_toolset() -> FunctionToolset[ChatAgentDeps]:
     """装配子代理全部内置工具"""
-    toolset: FunctionToolset[ChatAgentDeps] = FunctionToolset[ChatAgentDeps]()
-    for spec in SUBAGENT_TOOL_CATALOG:
-        toolset.tool(spec.handler)
-    return toolset
+    read_only = tuple(spec.handler for spec in SUBAGENT_TOOL_CATALOG if spec.handler is not write_artifact)
+    return build_function_toolset(read_only=read_only, sequential=(write_artifact,))

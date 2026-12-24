@@ -8,7 +8,8 @@ from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allow
 from backend.plugin.ai_buddy.agent.capabilities.runtime_hooks import resolve_work_tool_policy
 from backend.plugin.ai_buddy.agent.tool_policy import is_mcp_tool
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType, AIBuddyToolPolicy
+from backend.plugin.ai_buddy.enums import AIBuddyToolPolicy
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 
 _CODE_MODE_TOOLS: tuple[str, ...] = (
     'search_knowledge',
@@ -29,7 +30,7 @@ def build_sandbox_capabilities(ctx: CapabilityContext) -> Sequence[CapabilityRes
     :param ctx: 能力构建上下文
     :return:
     """
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
         return ()
     if not function_tools_allowed(
         adapter=ctx.adapter,

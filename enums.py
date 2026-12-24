@@ -535,6 +535,7 @@ class AIBuddyEmbeddingBackend(StrEnum):
 class AIBuddyInputRequestKind(StrEnum):
     """用户输入请求类型"""
 
+    local_sandbox = 'local_sandbox'
     questions = 'questions'
     secret = 'secret'
 

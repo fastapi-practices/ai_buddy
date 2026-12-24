@@ -1,10 +1,11 @@
 from typing import Any
 
-from pydantic_ai.capabilities import AbstractCapability, Instrumentation, RaiseContentFilterError
+from pydantic_ai.capabilities import AbstractCapability, RaiseContentFilterError
 from pydantic_ai.models import Model
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.conf import settings
+from backend.plugin.ai_buddy.agent.capabilities.base import build_instrumentation
 from backend.plugin.ai_buddy.agent.capabilities.extensions import build_extension_capabilities
 from backend.plugin.ai_buddy.dataclasses import AIBuddyInvocationContext, CapabilityContext
 from backend.plugin.ai_buddy.enums import AIBuddyUsageSource
@@ -48,7 +49,7 @@ async def assemble_single_turn_capabilities(
     )
     capabilities: list[AbstractCapability[Any]] = [RaiseContentFilterError()]
     if settings.AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED:
-        capabilities.append(Instrumentation())
+        capabilities.append(build_instrumentation())
     extensions = await build_extension_capabilities(context=context)
     capabilities.extend(result.capability for result in extensions if result.capability is not None)
     return capabilities

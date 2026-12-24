@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic_ai import ApprovalRequired, ModelRetry, RunContext
@@ -14,14 +15,15 @@ from backend.plugin.ai_buddy.agent.tool_policy import (
     resolve_tool_policy,
 )
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType, AIBuddyToolPolicy
+from backend.plugin.ai_buddy.enums import AIBuddyToolPolicy
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.service.approval_audit_service import ai_buddy_approval_audit_service
 
 
 def resolve_work_tool_policy(
     *,
     tool_def: ToolDefinition,
-    policies: dict[str, str],
+    policies: Mapping[str, str],
     mcp_approve_writes: bool,
 ) -> AIBuddyToolPolicy:
     """
@@ -43,7 +45,7 @@ def resolve_work_tool_policy(
 
 def build_tool_policy_hooks(
     *,
-    policies: dict[str, str],
+    policies: Mapping[str, str],
     mcp_approve_writes: bool,
     allow_ask: bool = True,
 ) -> Hooks[ChatAgentDeps]:
@@ -126,7 +128,7 @@ def build_tool_policy_hooks(
 def prepare_work_tools(
     *,
     tool_defs: list[ToolDefinition],
-    policies: dict[str, str],
+    policies: Mapping[str, str],
     mcp_approve_writes: bool,
 ) -> list[ToolDefinition]:
     """
@@ -157,13 +159,14 @@ async def build_runtime_hooks_capability(ctx: CapabilityContext) -> list[Capabil
     :param ctx: 能力构建上下文
     :return:
     """
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
         return []
 
-    policies = ctx.forwarded_props.tool_policies or {}
+    props = ctx.forwarded_props
+    policies = props.tool_policies or {}
     hooks = build_tool_policy_hooks(
         policies=policies,
-        mcp_approve_writes=ctx.forwarded_props.mcp_approve_writes,
+        mcp_approve_writes=props.mcp_approve_writes,
     )
 
     def prepare_tools(
@@ -181,11 +184,13 @@ async def build_runtime_hooks_capability(ctx: CapabilityContext) -> list[Capabil
         return prepare_work_tools(
             tool_defs=tool_defs,
             policies=policies,
-            mcp_approve_writes=ctx.forwarded_props.mcp_approve_writes,
+            mcp_approve_writes=props.mcp_approve_writes,
         )
 
-    return [
+    capabilities = [
         CapabilityResult(capability=hooks),
         CapabilityResult(capability=PrepareTools(prepare_tools)),
-        CapabilityResult(capability=ToolSearch(tools={'ai_buddy_source': 'mcp'})),
     ]
+    if ctx.forwarded_props.mcp_ids:
+        capabilities.append(CapabilityResult(capability=ToolSearch(tools={'ai_buddy_source': 'mcp'}, max_results=5)))
+    return capabilities

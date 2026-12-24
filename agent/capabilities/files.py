@@ -23,7 +23,7 @@ from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.agent.models import auxiliary_model_name, bind_auxiliary_model
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 
 
 def _reject_unsupported_remote_files(*, messages: Sequence[ModelMessage], profile: ModelProfile) -> None:
@@ -115,7 +115,7 @@ async def build_file_understanding_capability(ctx: CapabilityContext) -> Capabil
     :param ctx: 能力构建上下文
     :return:
     """
-    if ctx.forwarded_props.generation_type != AIBuddyChatGenerationType.text:
+    if not isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam):
         return CapabilityResult(capability=None)
     name = (ctx.forwarded_props.file_understanding_model or '').strip()
     if not name:

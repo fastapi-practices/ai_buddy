@@ -1,18 +1,21 @@
 from asyncio import TaskGroup
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import TypeAdapter
 from pydantic_ai import CallDeferred, CapabilityEvent, RunContext
 from pydantic_ai.capabilities import CombinedCapability, HandleDeferredToolCalls, Toolset
 from pydantic_ai.messages import ToolCallPart
-from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
+from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolDefinition
 from pydantic_ai.toolsets import FunctionToolset
 
 from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
+from backend.plugin.ai_buddy.agent.capabilities.sandbox_tools import sandbox_tools_enabled
 from backend.plugin.ai_buddy.agent.input_requests import wait_for_input
+from backend.plugin.ai_buddy.agent.tool_policy import resolve_tool_policy
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult, ChatAgentDeps
-from backend.plugin.ai_buddy.enums import AIBuddyChatGenerationType
+from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyChatGenerationType, AIBuddyOrigin, AIBuddyToolPolicy
+from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 from backend.plugin.ai_buddy.schema.input_request import AIBuddyInputQuestion
 
 
@@ -105,6 +108,58 @@ def build_user_input_capability(ctx: CapabilityContext) -> CapabilityResult:
         return CapabilityResult(capability=None)
     toolset: FunctionToolset[ChatAgentDeps] = FunctionToolset[ChatAgentDeps]()
     toolset.tool(ask_user)
+    if (
+        ctx.origin == AIBuddyOrigin.web
+        and isinstance(ctx.forwarded_props, AIBuddyChatForwardedPropsParam)
+        and ctx.forwarded_props.agent_mode == AIBuddyAgentMode.work
+    ):
+        cloud_available = (
+            sandbox_tools_enabled(ctx)
+            and resolve_tool_policy(tool_name='bash', policies=ctx.forwarded_props.tool_policies)
+            != AIBuddyToolPolicy.deny
+        )
+
+        def prepare_local_shell(run_ctx: RunContext[ChatAgentDeps], tool_def: ToolDefinition) -> ToolDefinition | None:
+            """仅在当前桌面端声明工具时提供与本机匹配的命令语法"""
+            shell = run_ctx.deps.desktop_shell
+            if shell is None:
+                return None
+            syntax = 'Windows PowerShell，支持多行脚本' if shell == 'powershell' else 'POSIX /bin/sh'
+            return replace(tool_def, description=f'{tool_def.description}。使用 {syntax}。')
+
+        @toolset.tool(prepare=prepare_local_shell, sequential=True)
+        async def local_shell(run_ctx: RunContext[ChatAgentDeps], command: str) -> dict[str, Any]:
+            """
+            仅在用户明确要求本机执行时请求桌面端在当前会话授权的工作目录运行命令，默认离线
+
+            :param run_ctx: 运行上下文
+            :param command: 使用本轮指定的命令语法，不得包含密钥，最多 4096 字符
+            :return:
+            """
+            deps = run_ctx.deps
+            shell = deps.desktop_shell
+            if shell is None or not deps.conversation_id or deps.publish_user_input is None:
+                return {'cancelled': True}
+            if not command.strip() or len(command) > 4096:
+                return {'error': '请输入 1 至 4096 字符的命令'}
+            command = command.replace('\r\n', '\n')
+            if '\r' in command or '\x00' in command:
+                return {'error': '命令包含不支持的控制字符'}
+            result = await wait_for_input(
+                conversation_id=deps.conversation_id,
+                title='本地沙箱',
+                questions=[],
+                local_command=(shell, command, cloud_available),
+                emit=deps.publish_user_input,
+                tool_call_id=run_ctx.tool_call_id,
+            )
+            if result == {'use_cloud': 'yes'}:
+                return {
+                    'use_cloud': True,
+                    'instruction': '用户选择改用云端，请按 bash 工具策略重新组织命令。本地文件不会同步。',
+                }
+            return result if isinstance(result, dict) else {'cancelled': True}
+
     return CapabilityResult(
         capability=CombinedCapability([Toolset(toolset), HandleDeferredToolCalls(answer_user_questions)]),
         introduces_function_tool_source=True,

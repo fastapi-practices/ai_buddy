@@ -16,7 +16,7 @@ from backend.common.exception import errors
 from backend.common.log import log
 from backend.core.conf import settings
 from backend.database.db import async_db_session
-from backend.plugin.ai_buddy.agent.capabilities.base import function_tools_allowed
+from backend.plugin.ai_buddy.agent.capabilities.base import build_function_toolset, function_tools_allowed
 from backend.plugin.ai_buddy.agent.sandbox.attachments import input_attachment_path
 from backend.plugin.ai_buddy.agent.sandbox.delivery import deliver_sandbox_file
 from backend.plugin.ai_buddy.agent.sandbox.runtime import has_server_sandbox, open_sandbox
@@ -65,18 +65,17 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
         """创建沙箱工具集，工具以实例方法注册，共享本轮打开的沙箱"""
         self._sandbox: WorkSandbox | None = None
         self._lock = asyncio.Lock()
-        self._toolset = FunctionToolset[ChatAgentDeps]()
-        for tool in (
-            self.read,
-            self.write,
-            self.edit,
-            self.ls,
-            self.bash,
-            self.install_skill,
-            self.import_attachment,
-            self.deliver_file,
-        ):
-            self._toolset.tool(tool)
+        self._toolset = build_function_toolset(
+            read_only=(self.read, self.ls),
+            sequential=(
+                self.write,
+                self.edit,
+                self.bash,
+                self.install_skill,
+                self.import_attachment,
+                self.deliver_file,
+            ),
+        )
 
     def get_toolset(self) -> FunctionToolset[ChatAgentDeps]:
         """返回沙箱工具集"""
@@ -201,11 +200,15 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
             copied = 0
             skipped: list[str] = []
             for relative, data in files:
+                if data is None or len(data) > settings.AI_BUDDY_AGENT_MAX_FILE_BYTES:
+                    skipped.append(relative)
+                    continue
                 try:
-                    text = None if data is None else data.decode('utf-8')
+                    text = data.decode('utf-8')
                 except UnicodeDecodeError:
-                    text = None
-                if text is None or '\x00' in text or len(data) > settings.AI_BUDDY_AGENT_MAX_FILE_BYTES:
+                    skipped.append(relative)
+                    continue
+                if '\x00' in text:
                     skipped.append(relative)
                     continue
                 await sandbox.write_file(path=f'{root}/{relative}', content=text)
@@ -257,12 +260,15 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
         :param kind: 产物类型：image 图片、video 视频、audio 音频、text 文本、document 文档、other 其他，默认推断
         :return:
         """
+        conversation_id = ctx.deps.conversation_id
+        if not conversation_id:
+            return '错误：缺少沙箱所属对话'
         return await self._run(
             ctx,
             lambda sandbox: deliver_sandbox_file(
                 sandbox=sandbox,
                 user_id=ctx.deps.user_id,
-                conversation_id=ctx.deps.conversation_id,
+                conversation_id=conversation_id,
                 path=path,
                 title=(title or '').strip() or None,
                 kind=kind,
@@ -292,10 +298,13 @@ class BuddySandbox(AbstractCapability[ChatAgentDeps]):
         :param ctx: 运行上下文
         :return:
         """
+        conversation_id = ctx.deps.conversation_id
+        if not conversation_id:
+            raise errors.RequestError(msg='缺少沙箱所属对话')
         async with self._lock:
             if self._sandbox is None:
                 self._sandbox = await open_sandbox(
-                    conversation_id=ctx.deps.conversation_id,
+                    conversation_id=conversation_id,
                     user_id=ctx.deps.user_id,
                 )
             return self._sandbox
