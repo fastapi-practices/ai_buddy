@@ -340,6 +340,8 @@ class AIBuddySlashService:
             must_exist=True,
             require_messages=True,
         )
+        if state.conversation is None:
+            raise errors.NotFoundError(msg='对话不存在')
         last_user = None
         for row, (start, end) in zip(state.message_rows, state.row_model_message_ranges, strict=False):
             if end <= start:

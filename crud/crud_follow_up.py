@@ -2,7 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.crud.helpers import orm_values
+from backend.plugin.ai_buddy.crud.helpers import created_model, orm_values
 from backend.plugin.ai_buddy.enums import AIBuddyFollowUpStatus
 from backend.plugin.ai_buddy.model.follow_up import AIBuddyFollowUp
 
@@ -99,7 +99,7 @@ class CRUDAIBuddyFollowUp(CRUDPlus[AIBuddyFollowUp]):
         :return:
         """
         rows = await self.bulk_create_models(db, [orm_values(obj)], flush=True)
-        return rows[0]
+        return created_model(rows)
 
 
 ai_buddy_follow_up_dao = CRUDAIBuddyFollowUp(AIBuddyFollowUp)

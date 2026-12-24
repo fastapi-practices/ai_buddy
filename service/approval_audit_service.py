@@ -113,7 +113,7 @@ class AIBuddyApprovalAuditService:
         :return:
         """
         async with async_db_session.begin() as db:
-            await ai_buddy_approval_audit_dao.resolve(db, user_id, request_id, status, timezone.now())
+            await ai_buddy_approval_audit_dao.resolve(db, user_id, [request_id], status, timezone.now())
 
     async def request_work(
         self,
@@ -164,18 +164,24 @@ class AIBuddyApprovalAuditService:
         :param decisions: 工具调用 ID 对应的用户决定
         :return:
         """
+        approved_ids = []
+        denied_ids = []
+        for tool_call_id, approved in decisions.items():
+            request_id = self._work_request_id(
+                user_id=user_id, conversation_id=conversation_id, tool_call_id=tool_call_id
+            )
+            if approved:
+                approved_ids.append(request_id)
+            else:
+                denied_ids.append(request_id)
+        resolved_time = timezone.now()
         async with async_db_session.begin() as db:
-            for tool_call_id, approved in decisions.items():
-                request_id = self._work_request_id(
-                    user_id=user_id, conversation_id=conversation_id, tool_call_id=tool_call_id
-                )
-                await ai_buddy_approval_audit_dao.resolve(
-                    db,
-                    user_id,
-                    request_id,
-                    AIBuddyApprovalStatus.approved if approved else AIBuddyApprovalStatus.denied,
-                    timezone.now(),
-                )
+            await ai_buddy_approval_audit_dao.resolve(
+                db, user_id, approved_ids, AIBuddyApprovalStatus.approved, resolved_time
+            )
+            await ai_buddy_approval_audit_dao.resolve(
+                db, user_id, denied_ids, AIBuddyApprovalStatus.denied, resolved_time
+            )
 
     @staticmethod
     def _work_request_id(*, user_id: int, conversation_id: str, tool_call_id: str) -> str:

@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from datetime import datetime
+from itertools import batched
 
-from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -22,7 +22,7 @@ class CRUDAIBuddyApprovalAudit(CRUDPlus[AIBuddyApprovalAudit]):
         :param request_id: 请求 ID
         :return:
         """
-        return await self.select_model_by_column(db, user_id=user_id, request_id=request_id)
+        return await self.select_model_by_column(db, user_id=user_id, request_id=request_id, deleted=0)
 
     async def get_all(
         self, db: AsyncSession, user_id: int, *, before: int | None = None, limit: int = 100
@@ -36,7 +36,7 @@ class CRUDAIBuddyApprovalAudit(CRUDPlus[AIBuddyApprovalAudit]):
         :param limit: 返回条数
         :return:
         """
-        stmt = select(self.model).where(self.model.user_id == user_id)
+        stmt = await self.select(user_id=user_id, deleted=0)
         if before is not None:
             stmt = stmt.where(self.model.id < before)
         return (await db.execute(stmt.order_by(self.model.id.desc()).limit(limit))).scalars().all()
@@ -52,14 +52,19 @@ class CRUDAIBuddyApprovalAudit(CRUDPlus[AIBuddyApprovalAudit]):
         await self.bulk_create_models(db, [orm_values(obj)], flush=True)
 
     async def resolve(
-        self, db: AsyncSession, user_id: int, request_id: str, status: AIBuddyApprovalStatus, resolved_time: datetime
+        self,
+        db: AsyncSession,
+        user_id: int,
+        request_ids: Sequence[str],
+        status: AIBuddyApprovalStatus,
+        resolved_time: datetime,
     ) -> None:
         """
         结束待处理记录，保留首次已确认的用户决定
 
         :param db: 数据库会话
         :param user_id: 用户 ID
-        :param request_id: 审批请求 ID
+        :param request_ids: 审批请求 ID 列表
         :param status: 结束状态
         :param resolved_time: 结束时间
         :return:
@@ -69,11 +74,16 @@ class CRUDAIBuddyApprovalAudit(CRUDPlus[AIBuddyApprovalAudit]):
             if status in (AIBuddyApprovalStatus.approved, AIBuddyApprovalStatus.denied)
             else (AIBuddyApprovalStatus.pending,)
         )
-        await db.execute(
-            update(self.model)
-            .where(self.model.user_id == user_id, self.model.request_id == request_id, self.model.status.in_(statuses))
-            .values(status=status, resolved_time=resolved_time)
-        )
+        for batch in batched(request_ids, 200):
+            await self.update_model_by_column(
+                db,
+                {'status': status, 'resolved_time': resolved_time},
+                allow_multiple=True,
+                user_id=user_id,
+                request_id__in=batch,
+                status__in=statuses,
+                deleted=0,
+            )
 
 
 ai_buddy_approval_audit_dao: CRUDAIBuddyApprovalAudit = CRUDAIBuddyApprovalAudit(AIBuddyApprovalAudit)

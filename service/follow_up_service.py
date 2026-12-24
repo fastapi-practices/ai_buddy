@@ -305,6 +305,8 @@ class AIBuddyFollowUpService:
             return
         failure_reason = '跟进派发失败，请检查运行参数和账号权限后重新提交'
         try:
+            if not row.run_id:
+                raise errors.RequestError(msg='跟进任务尚未认领')
             async with async_db_session() as db:
                 user = await user_dao.get(db, row.user_id)
                 if user is None or user.deleted or user.status != 1:

@@ -1,3 +1,4 @@
+import re
 import secrets
 
 from collections.abc import Sequence
@@ -20,23 +21,24 @@ from backend.plugin.ai_buddy.schema.mcp import (
 from backend.plugin.ai_buddy.security.ssrf import validate_public_http_url
 from backend.plugin.ai_buddy.utils.mcp_import import parse_mcp_servers_json
 from backend.plugin.ai_buddy.utils.sensitive_data import restore_masked_sensitive_data
-from backend.utils.pattern_validate import match_string
 
 
 class AIBuddyMcpService:
     """AI MCP 服务类"""
 
-    @staticmethod
-    def _normalize_transport_fields(
-        *,
-        obj: CreateAIBuddyMcpParam | UpdateAIBuddyMcpParam,
-    ) -> CreateAIBuddyMcpParam | UpdateAIBuddyMcpParam:
+    def _normalize_transport_fields[T: (CreateAIBuddyMcpParam, UpdateAIBuddyMcpParam)](
+        self, *, obj: T, is_superuser: bool
+    ) -> T:
         """
         规范化 MCP 传输相关字段
 
         :param obj: 创建或更新 MCP 参数
+        :param is_superuser: 是否为超级管理员
         :return:
         """
+        self._validate_transport_permission(type=obj.type, is_superuser=is_superuser)
+        if obj.tool_prefix and not re.fullmatch(r'[A-Za-z0-9_-]+', obj.tool_prefix):
+            raise errors.RequestError(msg='MCP 工具名称前缀仅支持字母、数字、下划线和连字符')
         command = (obj.command or '').strip()
         url = str(obj.url).strip() if obj.url else None
 
@@ -164,14 +166,11 @@ class AIBuddyMcpService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        obj = self._normalize_transport_fields(obj=obj)
-        self._validate_transport_permission(type=obj.type, is_superuser=is_superuser)
-        if obj.tool_prefix and not match_string(r'^[A-Za-z0-9_-]+$', obj.tool_prefix):
-            raise errors.RequestError(msg='MCP 工具名称前缀仅支持字母、数字、下划线和连字符')
+        obj = self._normalize_transport_fields(obj=obj, is_superuser=is_superuser)
         mcp = await ai_buddy_mcp_dao.get_by_name(db, name=obj.name, user_id=user_id)
         if mcp:
             raise errors.ConflictError(msg='MCP 已存在')
-        await ai_buddy_mcp_dao.create(db, obj, user_id)
+        await ai_buddy_mcp_dao.create_many(db, [obj], user_id)
 
     async def import_json(
         self,
@@ -191,16 +190,17 @@ class AIBuddyMcpService:
         :return:
         """
         items = parse_mcp_servers_json(raw, allow_stdio=is_superuser)
-        created = 0
-        skipped: list[str] = []
+        existing = await ai_buddy_mcp_dao.get_existing_names(db, user_id, {obj.name for obj in items})
+        pending = []
+        skipped = []
         for obj in items:
-            existing = await ai_buddy_mcp_dao.get_by_name(db, name=obj.name, user_id=user_id)
-            if existing:
+            if obj.name in existing:
                 skipped.append(obj.name)
                 continue
-            await self.create(db=db, obj=obj, user_id=user_id, is_superuser=is_superuser)
-            created += 1
-        return ImportAIBuddyMcpResult(created=created, skipped=skipped)
+            pending.append(self._normalize_transport_fields(obj=obj, is_superuser=is_superuser))
+            existing.add(obj.name)
+        await ai_buddy_mcp_dao.create_many(db, pending, user_id)
+        return ImportAIBuddyMcpResult(created=len(pending), skipped=skipped)
 
     async def clone_mine(
         self,
@@ -274,10 +274,7 @@ class AIBuddyMcpService:
                 'env': restore_masked_sensitive_data(obj.env, mcp.env),
             }
         )
-        obj = self._normalize_transport_fields(obj=obj)
-        self._validate_transport_permission(type=obj.type, is_superuser=is_superuser)
-        if obj.tool_prefix and not match_string(r'^[A-Za-z0-9_-]+$', obj.tool_prefix):
-            raise errors.RequestError(msg='MCP 工具名称前缀仅支持字母、数字、下划线和连字符')
+        obj = self._normalize_transport_fields(obj=obj, is_superuser=is_superuser)
         if mcp.name != obj.name and await ai_buddy_mcp_dao.get_by_name(db, name=obj.name, user_id=mcp.user_id):
             raise errors.ConflictError(msg='MCP 已存在')
 

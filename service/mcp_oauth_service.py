@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
@@ -20,6 +21,7 @@ from backend.database.db import async_db_session
 from backend.database.redis import redis_client
 from backend.plugin.ai_buddy.crud.crud_mcp_oauth import ai_buddy_mcp_oauth_dao
 from backend.plugin.ai_buddy.crud.crud_mcp_oauth_config import ai_buddy_mcp_oauth_config_dao
+from backend.plugin.ai_buddy.enums import AIBuddyMcpType
 from backend.plugin.ai_buddy.model.mcp import AIBuddyMcp
 from backend.plugin.ai_buddy.model.mcp_oauth import AIBuddyMcpOauth
 from backend.plugin.ai_buddy.model.mcp_oauth_config import AIBuddyMcpOauthConfig
@@ -350,22 +352,37 @@ class AIBuddyMcpOauthService:
             if not updated:
                 raise errors.ConflictError(msg='OAuth 配置已变更，请重试断开连接')
 
-    async def headers(self, *, mcp: AIBuddyMcp, user_id: int) -> dict[str, str]:
+    async def headers_for_servers(
+        self, *, db: AsyncSession, mcps: Sequence[AIBuddyMcp], user_id: int
+    ) -> dict[int, dict[str, str]]:
         """
-        读取当前用户令牌并在过期前刷新，不重试 MCP 工具执行
+        按已授权的 MCP 列表批量加载个人连接，按需刷新即将过期的令牌
 
-        :param mcp: 已校验访问权限的 MCP
+        :param db: 数据库会话
+        :param mcps: 已校验访问权限的 MCP
         :param user_id: 用户 ID
         :return:
         """
-        headers = {str(key): str(value) for key, value in (mcp.headers or {}).items()}
-        if mcp.type == 0:
-            return headers
-        async with async_db_session() as db:
-            config_row = await ai_buddy_mcp_oauth_config_dao.get(db, mcp.id)
-            row = await ai_buddy_mcp_oauth_dao.get(db, user_id, mcp.id)
-        if config_row is None or not config_row.enabled:
-            return headers
+        ids = [mcp.id for mcp in mcps if mcp.type != AIBuddyMcpType.stdio]
+        connections = await ai_buddy_mcp_oauth_dao.get_connections(db, user_id, ids)
+        result: dict[int, dict[str, str]] = {}
+        for mcp in mcps:
+            headers = {str(key): str(value) for key, value in (mcp.headers or {}).items()}
+            if mcp.id in connections:
+                config_row, row = connections[mcp.id]
+                headers = await self._authorized_headers(mcp=mcp, headers=headers, config_row=config_row, row=row)
+            result[mcp.id] = headers
+        return result
+
+    async def _authorized_headers(
+        self,
+        *,
+        mcp: AIBuddyMcp,
+        headers: dict[str, str],
+        config_row: AIBuddyMcpOauthConfig,
+        row: AIBuddyMcpOauth | None,
+    ) -> dict[str, str]:
+        """校验平台与用户连接版本，刷新时仍在锁内复核，不重试工具执行"""
         if config_row.server_url != mcp.url or mcp.user_id != 0:
             raise errors.RequestError(msg=f'请管理员更新 MCP OAuth 配置: {mcp.name}')
         if (
@@ -411,20 +428,19 @@ class AIBuddyMcpOauthService:
                 or config_row.server_url != mcp.url
             ):
                 raise errors.ConflictError(msg='MCP OAuth 连接已变更')
-            row = current
-            tokens = json.loads(self._credential_cipher().decrypt(row.tokens_ciphertext.encode()))
-            if row.expires_time is not None and row.expires_time <= timezone.now() + timedelta(seconds=30):
+            tokens = json.loads(self._credential_cipher().decrypt(current.tokens_ciphertext.encode()))
+            if current.expires_time is not None and current.expires_time <= timezone.now() + timedelta(seconds=30):
                 if not tokens.get('refresh_token'):
                     raise errors.RequestError(msg=f'MCP OAuth 已过期，请重新连接: {mcp.name}')
                 config = json.loads(self._credential_cipher().decrypt(config_row.config_ciphertext.encode()))
                 refreshed = await self._exchange(
                     config=config,
-                    resource=row.server_url,
+                    resource=current.server_url,
                     data={'grant_type': 'refresh_token', 'refresh_token': tokens['refresh_token']},
                 )
                 if not refreshed.get('refresh_token'):
                     refreshed['refresh_token'] = tokens['refresh_token']
-                await self._save_tokens(row=row, tokens=refreshed)
+                await self._save_tokens(row=current, tokens=refreshed)
                 tokens = refreshed
             return tokens
         finally:

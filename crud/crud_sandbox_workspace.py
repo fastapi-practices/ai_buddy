@@ -3,7 +3,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.crud.helpers import orm_values
+from backend.plugin.ai_buddy.crud.helpers import created_model, orm_values
 from backend.plugin.ai_buddy.model.sandbox_workspace import AIBuddySandboxWorkspace
 
 
@@ -52,7 +52,7 @@ class CRUDAIBuddySandboxWorkspace(CRUDPlus[AIBuddySandboxWorkspace]):
                 sandbox_ref=sandbox_ref,
             )
             rows = await self.bulk_create_models(db, [orm_values(record)], flush=True)
-            return rows[0]
+            return created_model(rows)
         record.sandbox_ref = sandbox_ref
         await db.flush()
         return record

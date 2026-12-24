@@ -28,6 +28,7 @@ from backend.plugin.ai_buddy.schema.mcp_app import (
     GetAIBuddyMcpAppToolInfoDetail,
 )
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
+from backend.plugin.ai_buddy.service.mcp_oauth_service import ai_buddy_mcp_oauth_service
 from backend.plugin.ai_buddy.service.mcp_service import ai_buddy_mcp_service
 from backend.plugin.ai_buddy.utils.mcp_app import ui_resource_uri
 
@@ -69,7 +70,8 @@ class AIBuddyMcpAppService:
             raise errors.NotFoundError(msg='MCP 不存在')
         server = servers[0]
         async with asyncio.timeout(max(1, min(server.read_timeout, 300))):
-            async with await build_mcp_toolset(mcp=server, user_id=user_id) as session:
+            headers = await ai_buddy_mcp_oauth_service.headers_for_servers(db=db, mcps=servers, user_id=user_id)
+            async with build_mcp_toolset(mcp=server, headers=headers[server.id]) as session:
                 tools = await session.list_tools()
                 self._validate_app_tool(tools=tools, scope=scope)
                 yield server, session, tools
@@ -229,7 +231,9 @@ class AIBuddyMcpAppService:
         if not token:
             raise errors.ForbiddenError(msg='需要用户批准此次 MCP 应用工具调用')
         stored = await redis_client.getdel(self._approval_key(token=token))
-        if not stored:
+        if isinstance(stored, bytes):
+            stored = stored.decode('ascii', errors='replace')
+        if not isinstance(stored, str) or not stored.isascii() or not stored:
             raise errors.ForbiddenError(msg='MCP 应用工具审批已失效或已使用')
         expected = self._approval_fingerprint(conversation_id=conversation_id, user_id=user_id, scope=scope)
         if not secrets.compare_digest(stored, expected):

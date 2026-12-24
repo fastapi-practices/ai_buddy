@@ -24,13 +24,14 @@ class AIBuddyCronService:
     """AI 定时任务服务类"""
 
     @staticmethod
-    async def _normalize(
+    async def _normalize[T: CreateAIBuddyCronParam | UpdateAIBuddyCronParam](
         *,
         db: AsyncSession,
-        obj: CreateAIBuddyCronParam | UpdateAIBuddyCronParam,
+        obj: T,
         user_id: int,
         fallback: str,
-    ) -> CreateAIBuddyCronParam | UpdateAIBuddyCronParam:
+        pk: int | None = None,
+    ) -> T:
         """
         规范化定时任务字段
 
@@ -38,6 +39,7 @@ class AIBuddyCronService:
         :param obj: 创建或更新参数
         :param user_id: 用户 ID
         :param fallback: 名称回落值
+        :param pk: 更新时排除当前任务
         :return:
         """
         conversation_id = obj.conversation_id.strip()
@@ -46,12 +48,13 @@ class AIBuddyCronService:
         prompt = require_cron_prompt(obj.prompt)
         name = require_cron_name(obj.name, prompt=prompt, fallback=fallback)
         trigger = normalize_trigger(obj.trigger)
-        mcp_ids: list[int] = []
-        for pk in dict.fromkeys(obj.mcp_ids):
-            mcp = await ai_buddy_mcp_dao.get(db, pk, user_id)
-            if mcp is None:
-                raise errors.RequestError(msg='MCP 不存在')
-            mcp_ids.append(mcp.id)
+        existed = await ai_buddy_cron_dao.get_by_name(db, user_id, name)
+        if existed and existed.id != pk:
+            raise errors.ConflictError(msg='任务名称已存在')
+        mcp_ids = list(dict.fromkeys(obj.mcp_ids))
+        mcps = await ai_buddy_mcp_dao.get_by_ids(db, mcp_ids, user_id)
+        if len(mcps) != len(mcp_ids):
+            raise errors.RequestError(msg='MCP 不存在')
         provider_id = obj.provider_id
         model_id = (obj.model_id or '').strip() or None
         if (provider_id is None) != (model_id is None):
@@ -135,8 +138,6 @@ class AIBuddyCronService:
         obj = await self._normalize(db=db, obj=obj, user_id=user_id, fallback=obj.conversation_id.strip())
         self._validate_trigger(trigger=obj.trigger)
         await self._ensure_quota(db=db, user_id=user_id)
-        if await ai_buddy_cron_dao.get_by_name(db, user_id, obj.name):
-            raise errors.ConflictError(msg='任务名称已存在')
         await ai_buddy_conversation_service.get_owned_conversation(
             db=db,
             conversation_id=obj.conversation_id,
@@ -155,13 +156,10 @@ class AIBuddyCronService:
         :return:
         """
         cron = await self.get(db=db, pk=pk, user_id=user_id)
-        obj = await self._normalize(db=db, obj=obj, user_id=user_id, fallback=str(pk))
+        obj = await self._normalize(db=db, obj=obj, user_id=user_id, fallback=str(pk), pk=pk)
         trigger_changed = obj.trigger != cron.trigger
         if trigger_changed:
             self._validate_trigger(trigger=obj.trigger)
-        existed = await ai_buddy_cron_dao.get_by_name(db, user_id, obj.name)
-        if existed and existed.id != pk:
-            raise errors.ConflictError(msg='任务名称已存在')
         await ai_buddy_conversation_service.get_owned_conversation(
             db=db,
             conversation_id=obj.conversation_id,

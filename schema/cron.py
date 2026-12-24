@@ -9,7 +9,6 @@ from backend.common.schema import SchemaBase
 class AIBuddyCronSchemaBase(SchemaBase):
     """AI 定时任务基础模型"""
 
-    name: str | None = Field(None, description='任务名称')
     conversation_id: str = Field(description='对话 ID')
     trigger: str = Field(description='调度表达式')
     prompt: str = Field(description='提示词')
@@ -34,8 +33,10 @@ class AIBuddyCronSchemaBase(SchemaBase):
 class CreateAIBuddyCronParam(AIBuddyCronSchemaBase):
     """创建 AI 定时任务参数"""
 
+    name: str | None = Field(None, description='任务名称')
 
-class UpdateAIBuddyCronParam(AIBuddyCronSchemaBase):
+
+class UpdateAIBuddyCronParam(CreateAIBuddyCronParam):
     """更新 AI 定时任务参数"""
 
 

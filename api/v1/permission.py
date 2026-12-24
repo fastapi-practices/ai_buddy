@@ -32,7 +32,7 @@ async def get_all_ai_buddy_permission_profiles(
         user_id=request.user.id,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyPermissionProfileDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -57,7 +57,7 @@ async def get_ai_buddy_permission_profiles_paginated(
         builtin=query.builtin,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyPermissionProfileDetail].model_validate(page_data))
 
 
 @router.get(

@@ -153,9 +153,7 @@ class AIBuddyAssistantService:
         return await ai_buddy_assistant_dao.delete(db, pk, assistant.user_id)
 
     @staticmethod
-    def _normalize(
-        *, obj: CreateAIBuddyAssistantParam | UpdateAIBuddyAssistantParam
-    ) -> CreateAIBuddyAssistantParam | UpdateAIBuddyAssistantParam:
+    def _normalize[T: CreateAIBuddyAssistantParam | UpdateAIBuddyAssistantParam](*, obj: T) -> T:
         """
         规范化助手字段
 

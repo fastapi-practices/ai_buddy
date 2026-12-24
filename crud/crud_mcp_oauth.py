@@ -1,6 +1,7 @@
+from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -24,6 +25,30 @@ class CRUDAIBuddyMcpOauth(CRUDPlus[AIBuddyMcpOauth]):
         """
         return await self.select_model_by_column(db, user_id=user_id, mcp_id=mcp_id, deleted=0)
 
+    async def get_connections(
+        self, db: AsyncSession, user_id: int, mcp_ids: Sequence[int]
+    ) -> dict[int, tuple[AIBuddyMcpOauthConfig, AIBuddyMcpOauth | None]]:
+        """
+        批量查询已启用的平台配置与当前用户的连接，保留尚未授权的配置
+
+        :param db: 数据库会话
+        :param user_id: 用户 ID
+        :param mcp_ids: 已校验可用的 MCP ID
+        :return:
+        """
+        if not mcp_ids:
+            return {}
+        config = AIBuddyMcpOauthConfig
+        stmt = (
+            select(config, self.model)
+            .outerjoin(
+                self.model,
+                and_(self.model.mcp_id == config.mcp_id, self.model.user_id == user_id, self.model.deleted == 0),
+            )
+            .where(config.mcp_id.in_(mcp_ids), config.deleted == 0, config.enabled.is_(True))
+        )
+        return {item.mcp_id: (item, connection) for item, connection in await db.execute(stmt)}
+
     async def create(self, db: AsyncSession, obj: AIBuddyMcpOauth) -> None:
         """
         创建用户授权连接
@@ -45,17 +70,9 @@ class CRUDAIBuddyMcpOauth(CRUDPlus[AIBuddyMcpOauth]):
         :param values: 新值
         :return:
         """
-        result = await db.execute(
-            update(self.model)
-            .where(
-                self.model.user_id == user_id,
-                self.model.mcp_id == mcp_id,
-                self.model.generation == generation,
-                self.model.deleted == 0,
-            )
-            .values(**values)
+        return await self.update_model_by_column(
+            db, values, user_id=user_id, mcp_id=mcp_id, generation=generation, deleted=0
         )
-        return result.rowcount
 
     async def invalidate(self, db: AsyncSession, mcp_id: int, generation: str) -> int:
         """
@@ -66,12 +83,13 @@ class CRUDAIBuddyMcpOauth(CRUDPlus[AIBuddyMcpOauth]):
         :param generation: 新连接版本
         :return:
         """
-        result = await db.execute(
-            update(self.model)
-            .where(self.model.mcp_id == mcp_id, self.model.deleted == 0)
-            .values(generation=generation, enabled=False, tokens_ciphertext=None, expires_time=None)
+        return await self.update_model_by_column(
+            db,
+            {'generation': generation, 'enabled': False, 'tokens_ciphertext': None, 'expires_time': None},
+            allow_multiple=True,
+            mcp_id=mcp_id,
+            deleted=0,
         )
-        return result.rowcount
 
     async def save_tokens(self, db: AsyncSession, row: AIBuddyMcpOauth, values: dict[str, Any]) -> int:
         """
@@ -104,7 +122,7 @@ class CRUDAIBuddyMcpOauth(CRUDPlus[AIBuddyMcpOauth]):
             )
             .exists()
         )
-        result = await db.execute(
+        updated_id = await db.scalar(
             update(self.model)
             .where(
                 self.model.user_id == row.user_id,
@@ -117,8 +135,9 @@ class CRUDAIBuddyMcpOauth(CRUDPlus[AIBuddyMcpOauth]):
                 mcp_exists,
             )
             .values(**values)
+            .returning(self.model.id)
         )
-        return result.rowcount
+        return int(updated_id is not None)
 
 
 ai_buddy_mcp_oauth_dao: CRUDAIBuddyMcpOauth = CRUDAIBuddyMcpOauth(AIBuddyMcpOauth)

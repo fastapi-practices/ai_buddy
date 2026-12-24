@@ -1,6 +1,8 @@
 from collections.abc import Sequence
+from itertools import batched
+from typing import Any
 
-from sqlalchemy import Select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -38,8 +40,11 @@ class CRUDAIBuddyMcp(CRUDPlus[AIBuddyMcp]):
         :param user_id: 用户 ID
         :return:
         """
-        mcps = await self.select_models(db, id__in=pks, deleted=0)
-        return [mcp for mcp in mcps if mcp.user_id in set(visible_owner_ids(user_id))]
+        owners = visible_owner_ids(user_id)
+        mcps = []
+        for batch in batched(dict.fromkeys(pks), 200):
+            mcps.extend(await self.select_models(db, id__in=batch, user_id__in=owners, deleted=0))
+        return mcps
 
     async def get_by_name(self, db: AsyncSession, name: str, user_id: int) -> AIBuddyMcp | None:
         """
@@ -52,6 +57,23 @@ class CRUDAIBuddyMcp(CRUDPlus[AIBuddyMcp]):
         """
         return await self.select_model_by_column(db, name=name, user_id=user_id, deleted=0)
 
+    async def get_existing_names(self, db: AsyncSession, user_id: int, names: set[str]) -> set[str]:
+        """
+        导入前分批查询当前用户已有的 MCP 名称
+
+        :param db: 数据库会话
+        :param user_id: 用户 ID
+        :param names: 待导入名称
+        :return:
+        """
+        existing: set[str] = set()
+        for batch in batched(names, 200):
+            stmt = select(self.model.name).where(
+                self.model.user_id == user_id, self.model.name.in_(batch), self.model.deleted == 0
+            )
+            existing.update(await db.scalars(stmt))
+        return existing
+
     async def get_select(self, user_id: int | None, name: str | None, type: int | None) -> Select:
         """
         获取 MCP 列表查询表达式
@@ -61,7 +83,7 @@ class CRUDAIBuddyMcp(CRUDPlus[AIBuddyMcp]):
         :param type: MCP 类型
         :return:
         """
-        filters: dict[str, object] = {'deleted': 0}
+        filters: dict[str, Any] = {'deleted': 0}
         if user_id is not None:
             filters['user_id__in'] = visible_owner_ids(user_id)
         if name is not None:
@@ -80,16 +102,17 @@ class CRUDAIBuddyMcp(CRUDPlus[AIBuddyMcp]):
         """
         return await self.select_models_order(db, 'id', 'desc', user_id__in=[0, user_id], deleted=0)
 
-    async def create(self, db: AsyncSession, obj: CreateAIBuddyMcpParam, user_id: int) -> None:
+    async def create_many(self, db: AsyncSession, objs: Sequence[CreateAIBuddyMcpParam], user_id: int) -> None:
         """
-        创建 MCP
+        分批创建 MCP
 
         :param db: 数据库会话
-        :param obj: 创建 MCP 参数
+        :param objs: 已校验的 MCP 参数
         :param user_id: 用户 ID
         :return:
         """
-        await self.create_model(db, obj, user_id=user_id)
+        for batch in batched(objs, 200):
+            await self.create_models(db, batch, user_id=user_id, flush=True)
 
     async def update(self, db: AsyncSession, pk: int, obj: UpdateAIBuddyMcpParam, user_id: int) -> int:
         """

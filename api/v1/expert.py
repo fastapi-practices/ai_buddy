@@ -28,7 +28,7 @@ async def get_all_ai_buddy_experts(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetAIBuddyExpertDetail]]:
     data = await ai_buddy_expert_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyExpertDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -51,7 +51,7 @@ async def get_ai_buddy_experts_paginated(
         name=query.name,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyExpertDetail].model_validate(page_data))
 
 
 @router.get(

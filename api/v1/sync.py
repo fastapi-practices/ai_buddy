@@ -50,4 +50,4 @@ async def get_ai_buddy_conversation_audits(
     data = await ai_buddy_conversation_audit_service.get_all(
         db=db, user_id=request.user.id, conversation_id=query.conversation_id, before=query.before, limit=query.limit
     )
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyConversationAuditDetail.model_validate(item) for item in data])

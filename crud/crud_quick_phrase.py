@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,7 +46,7 @@ class CRUDAIBuddyQuickPhrase(CRUDPlus[AIBuddyQuickPhrase]):
         :param content: 短语内容
         :return:
         """
-        filters: dict[str, object] = {'deleted': 0}
+        filters: dict[str, Any] = {'deleted': 0}
         if user_id is not None:
             filters['user_id__in'] = visible_owner_ids(user_id)
         if content is not None:

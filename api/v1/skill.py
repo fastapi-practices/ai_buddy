@@ -26,7 +26,7 @@ async def get_all_ai_buddy_skills(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetAIBuddySkillDetail]]:
     data = await ai_buddy_skill_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddySkillDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -49,7 +49,7 @@ async def get_ai_buddy_skills_paginated(
         name=query.name,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddySkillDetail].model_validate(page_data))
 
 
 @router.get('/search', summary='搜索技能', dependencies=[DependsJwtAuth])
@@ -73,7 +73,7 @@ async def get_ai_buddy_skill(
     pk: Annotated[int, Path(description='技能 ID')],
 ) -> ResponseSchemaModel[GetAIBuddySkillDetail]:
     data = await ai_buddy_skill_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddySkillDetail.model_validate(data))
 
 
 @router.post(

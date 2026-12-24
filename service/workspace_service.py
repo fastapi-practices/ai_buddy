@@ -42,9 +42,8 @@ class AIBuddyWorkspaceService:
             raise errors.NotFoundError(msg='工作区不存在')
         return workspace
 
-    async def get_or_create_cloud(
-        self, *, db: AsyncSession, user_id: int, workspace_id: str, name: str
-    ) -> AIBuddyWorkspace:
+    @staticmethod
+    async def get_or_create_cloud(*, db: AsyncSession, user_id: int, workspace_id: str, name: str) -> AIBuddyWorkspace:
         """
         获取当前用户的云端交付工作区，不存在时创建
 

@@ -1,3 +1,5 @@
+from dataclasses import field
+
 import sqlalchemy as sa
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -45,3 +47,6 @@ class AIBuddyArtifact(Base):
         server_default=AIBuddyArtifactState.ready.value,
         comment='产物状态',
     )
+
+    # 从对象存储加载的正文，不映射数据库列
+    content: str = field(init=False, default='', repr=False, compare=False)

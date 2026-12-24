@@ -22,7 +22,7 @@ async def get_all_ai_buddy_artifacts(
     request: Request, db: CurrentSession
 ) -> ResponseSchemaModel[list[GetAIBuddyArtifactDetail]]:
     data = await ai_buddy_artifact_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyArtifactDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -37,7 +37,7 @@ async def get_ai_buddy_artifacts_paginated(
     query: Annotated[AIBuddyArtifactQueryParam, Query()],
 ) -> ResponseSchemaModel[CursorPageData[GetAIBuddyArtifactListDetail]]:
     data = await ai_buddy_artifact_service.get_list(db=db, user_id=request.user.id, kind=query.kind)
-    return response_base.success(data=data)
+    return response_base.success(data=CursorPageData[GetAIBuddyArtifactListDetail].model_validate(data))
 
 
 @router.get('/{pk}/content', summary='下载产物文件', dependencies=[DependsJwtAuth])
@@ -65,4 +65,4 @@ async def get_ai_buddy_artifact(
     pk: Annotated[int, Path(description='产物 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyArtifactDetail]:
     data = await ai_buddy_artifact_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyArtifactDetail.model_validate(data))

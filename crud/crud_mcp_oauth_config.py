@@ -1,6 +1,5 @@
 from typing import Any
 
-from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -41,16 +40,9 @@ class CRUDAIBuddyMcpOauthConfig(CRUDPlus[AIBuddyMcpOauthConfig]):
         :param values: 新值
         :return:
         """
-        result = await db.execute(
-            update(self.model)
-            .where(
-                self.model.mcp_id == mcp_id,
-                self.model.generation == generation,
-                self.model.deleted == 0,
-            )
-            .values(**values)
+        return await self.update_model_by_column(
+            db, values, mcp_id=mcp_id, generation=generation, deleted=0, allow_multiple=True
         )
-        return result.rowcount
 
     async def disable(self, db: AsyncSession, mcp_id: int, generation: str) -> int:
         """
@@ -61,12 +53,9 @@ class CRUDAIBuddyMcpOauthConfig(CRUDPlus[AIBuddyMcpOauthConfig]):
         :param generation: 新配置版本
         :return:
         """
-        result = await db.execute(
-            update(self.model)
-            .where(self.model.mcp_id == mcp_id, self.model.deleted == 0)
-            .values(enabled=False, generation=generation)
+        return await self.update_model_by_column(
+            db, {'enabled': False, 'generation': generation}, mcp_id=mcp_id, deleted=0, allow_multiple=True
         )
-        return result.rowcount
 
 
 ai_buddy_mcp_oauth_config_dao: CRUDAIBuddyMcpOauthConfig = CRUDAIBuddyMcpOauthConfig(AIBuddyMcpOauthConfig)

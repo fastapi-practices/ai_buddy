@@ -54,4 +54,4 @@ async def promote_ai_buddy_attachment(
     data = await ai_buddy_attachment_service.promote(
         db=db, user_id=request.user.id, pk=pk, conversation_id=obj.conversation_id
     )
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyObjectDetail.model_validate(data))

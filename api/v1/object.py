@@ -35,7 +35,7 @@ async def get_ai_buddy_object(
     request: Request, db: CurrentSession, pk: Annotated[int, Path(description='对象 ID')]
 ) -> ResponseSchemaModel[GetAIBuddyObjectDetail]:
     data = await ai_buddy_object_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyObjectDetail.model_validate(data))
 
 
 @router.get(
@@ -56,4 +56,4 @@ async def get_ai_buddy_object_audits(
     request: Request, db: CurrentSession, pk: Annotated[int, Path(description='对象 ID')]
 ) -> ResponseSchemaModel[list[GetAIBuddyObjectAuditDetail]]:
     data = await ai_buddy_object_service.get_audits(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyObjectAuditDetail.model_validate(item) for item in data])

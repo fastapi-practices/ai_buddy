@@ -3,6 +3,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
+from backend.plugin.ai_buddy.crud.helpers import created_model
 from backend.plugin.ai_buddy.model.workspace import AIBuddyWorkspace
 
 
@@ -62,7 +63,7 @@ class CRUDAIBuddyWorkspace(CRUDPlus[AIBuddyWorkspace]):
             ],
             flush=True,
         )
-        return rows[0]
+        return created_model(rows)
 
 
 ai_buddy_workspace_dao: CRUDAIBuddyWorkspace = CRUDAIBuddyWorkspace(AIBuddyWorkspace)

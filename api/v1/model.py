@@ -45,7 +45,7 @@ async def get_all_ai_buddy_models(
         kind=query.kind,
         capability=query.capability,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyModelDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -69,7 +69,7 @@ async def get_ai_buddy_models_paginated(
         kind=query.kind,
         capability=query.capability,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyModelDetail].model_validate(page_data))
 
 
 @router.get('/me', summary='获取我的模型', dependencies=[DependsJwtAuth])
@@ -116,7 +116,7 @@ async def get_ai_buddy_model(
     db: CurrentSession, pk: Annotated[int, Path(description='模型 ID')]
 ) -> ResponseSchemaModel[GetAIBuddyModelDetail]:
     data = await ai_buddy_model_service.get(db=db, pk=pk)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyModelDetail.model_validate(data))
 
 
 @router.post(

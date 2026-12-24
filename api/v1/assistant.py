@@ -25,7 +25,9 @@ router = APIRouter()
 
 @router.get('/categories', summary='获取助手分类', dependencies=[DependsJwtAuth])
 async def get_ai_buddy_assistant_categories() -> ResponseSchemaModel[list[GetAIBuddyAssistantCategoryDetail]]:
-    return response_base.success(data=list(ASSISTANT_CATEGORY_META))
+    return response_base.success(
+        data=[GetAIBuddyAssistantCategoryDetail.model_validate(item) for item in ASSISTANT_CATEGORY_META]
+    )
 
 
 @router.get('/all', summary='获取所有助手', dependencies=[DependsJwtAuth])
@@ -35,7 +37,7 @@ async def get_all_ai_buddy_assistants(
     query: Annotated[AIBuddyAssistantSortQueryParam, Query()],
 ) -> ResponseSchemaModel[list[GetAIBuddyAssistantDetail]]:
     data = await ai_buddy_assistant_service.get_all(db=db, user_id=request.user.id, sort_type=query.sort_type)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyAssistantDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -60,7 +62,7 @@ async def get_ai_buddy_assistants_paginated(
         sort_type=query.sort_type,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyAssistantDetail].model_validate(page_data))
 
 
 @router.get(
@@ -74,7 +76,7 @@ async def get_ai_buddy_assistant(
     pk: Annotated[int, Path(description='助手 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyAssistantDetail]:
     data = await ai_buddy_assistant_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyAssistantDetail.model_validate(data))
 
 
 @router.post(

@@ -331,12 +331,15 @@ class AIBuddyArtifactService:
             )
         ):
             raise errors.RequestError(msg='文件产物请通过工作区更新后重新登记')
-        payload: dict[str, str | int | None] = {'object_key': artifact.object_key}
+        object_key = artifact.object_key
+        storage_id = artifact.storage_id
+        payload: dict[str, str | int | None] = {'object_key': object_key}
         if content is not None:
             object_key = artifact.object_key or build_object_key(user_id=user_id, kind='artifacts', pk=pk)
             storage = await require_storage(db=db, storage_id=artifact.storage_id)
             await write_text(db=db, key=object_key, content=content, storage_id=storage.id)
-            payload.update({'object_key': object_key, 'storage_id': storage.id})
+            storage_id = storage.id
+            payload.update({'object_key': object_key, 'storage_id': storage_id})
         if title is not None:
             payload['title'] = title
         if obj.kind is not None:
@@ -349,8 +352,8 @@ class AIBuddyArtifactService:
             db=db,
             user_id=user_id,
             artifact_id=pk,
-            object_key=payload['object_key'],
-            storage_id=payload.get('storage_id', artifact.storage_id),
+            object_key=object_key,
+            storage_id=storage_id,
             state=obj.state or artifact.state,
             content=content,
         )

@@ -20,7 +20,7 @@ async def get_all_ai_buddy_projects(
     request: Request, db: CurrentSession
 ) -> ResponseSchemaModel[list[GetAIBuddyProjectDetail]]:
     data = await ai_buddy_project_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyProjectDetail.model_validate(item) for item in data])
 
 
 @router.get('/{pk}', summary='获取项目详情', dependencies=[DependsJwtAuth])
@@ -30,7 +30,7 @@ async def get_ai_buddy_project(
     pk: Annotated[int, Path(description='项目 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyProjectDetail]:
     data = await ai_buddy_project_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyProjectDetail.model_validate(data))
 
 
 @router.post('', summary='创建项目', dependencies=[DependsJwtAuth])

@@ -29,7 +29,7 @@ async def get_all_ai_buddy_channels(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetAIBuddyChannelDetail]]:
     data = await ai_buddy_channel_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyChannelDetail.model_validate(item) for item in data])
 
 
 @router.get('/bind-options', summary='获取通道绑定方式', dependencies=[DependsJwtAuth])
@@ -100,7 +100,7 @@ async def get_ai_buddy_channel(
     pk: Annotated[int, Path(description='通道 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyChannelDetail]:
     data = await ai_buddy_channel_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyChannelDetail.model_validate(data))
 
 
 @router.post(

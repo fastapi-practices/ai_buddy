@@ -29,7 +29,7 @@ async def get_all_ai_buddy_mcps(request: Request, db: CurrentSession) -> Respons
         user_id=request.user.id,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyMcpDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -53,7 +53,7 @@ async def get_ai_buddy_mcps_paginated(
         type=query.type,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyMcpDetail].model_validate(page_data))
 
 
 @router.get(
@@ -72,7 +72,7 @@ async def get_ai_buddy_mcp(
         user_id=request.user.id,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyMcpDetail.model_validate(data))
 
 
 @router.post(

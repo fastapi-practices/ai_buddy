@@ -35,7 +35,7 @@ router = APIRouter()
 )
 async def get_all_ai_buddy_providers(db: CurrentSession) -> ResponseSchemaModel[list[GetAIBuddyProviderDetail]]:
     data = await ai_buddy_provider_service.get_all(db=db)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyProviderDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -57,7 +57,7 @@ async def get_ai_buddy_providers_paginated(
         type=query.type,
         status=query.status,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=CursorPageData[GetAIBuddyProviderDetail].model_validate(page_data))
 
 
 @router.get('/me', summary='获取我的供应商', dependencies=[DependsJwtAuth])
@@ -66,7 +66,7 @@ async def get_my_ai_buddy_providers(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetMyAIBuddyProviderDetail]]:
     data = await ai_buddy_provider_service.get_mine_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetMyAIBuddyProviderDetail.model_validate(item) for item in data])
 
 
 @router.get('/me/{pk}', summary='获取我的供应商详情', dependencies=[DependsJwtAuth])
@@ -76,7 +76,7 @@ async def get_my_ai_buddy_provider(
     pk: Annotated[int, Path(description='供应商 ID')],
 ) -> ResponseSchemaModel[GetMyAIBuddyProviderDetail]:
     data = await ai_buddy_provider_service.get_mine(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetMyAIBuddyProviderDetail.model_validate(data))
 
 
 @router.get('/me/{pk}/models', summary='获取我的供应商模型列表', dependencies=[DependsJwtAuth])
@@ -101,7 +101,7 @@ async def get_ai_buddy_provider(
     db: CurrentSession, pk: Annotated[int, Path(description='供应商 ID')]
 ) -> ResponseSchemaModel[GetAIBuddyProviderDetail]:
     data = await ai_buddy_provider_service.get(db=db, pk=pk)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyProviderDetail.model_validate(data))
 
 
 @router.get(

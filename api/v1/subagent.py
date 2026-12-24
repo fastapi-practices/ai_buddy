@@ -26,7 +26,7 @@ async def get_all_ai_buddy_subagents(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetAIBuddySubagentDetail]]:
     data = await ai_buddy_subagent_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddySubagentDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -49,7 +49,7 @@ async def get_ai_buddy_subagents_paginated(
         name=query.name,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddySubagentDetail].model_validate(page_data))
 
 
 @router.get(
@@ -63,7 +63,7 @@ async def get_ai_buddy_subagent(
     pk: Annotated[int, Path(description='子代理 ID')],
 ) -> ResponseSchemaModel[GetAIBuddySubagentDetail]:
     data = await ai_buddy_subagent_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddySubagentDetail.model_validate(data))
 
 
 @router.post(

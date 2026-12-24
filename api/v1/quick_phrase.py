@@ -25,7 +25,7 @@ async def get_all_ai_buddy_quick_phrases(
     request: Request, db: CurrentSession
 ) -> ResponseSchemaModel[list[GetAIBuddyQuickPhraseDetail]]:
     data = await ai_buddy_quick_phrase_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyQuickPhraseDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -48,7 +48,7 @@ async def get_ai_buddy_quick_phrases_paginated(
         content=query.content,
         is_superuser=request.user.is_superuser,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyQuickPhraseDetail].model_validate(page_data))
 
 
 @router.get(
@@ -62,7 +62,7 @@ async def get_ai_buddy_quick_phrase(
     pk: Annotated[int, Path(description='快捷短语 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyQuickPhraseDetail]:
     data = await ai_buddy_quick_phrase_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyQuickPhraseDetail.model_validate(data))
 
 
 @router.post(

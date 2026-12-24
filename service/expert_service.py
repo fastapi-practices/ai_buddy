@@ -248,9 +248,7 @@ class AIBuddyExpertService:
                 raise errors.RequestError(msg=f'{label}不存在或不可用: {missing}')
 
     @staticmethod
-    def _normalize(
-        *, obj: CreateAIBuddyExpertParam | UpdateAIBuddyExpertParam
-    ) -> CreateAIBuddyExpertParam | UpdateAIBuddyExpertParam:
+    def _normalize[T: CreateAIBuddyExpertParam | UpdateAIBuddyExpertParam](*, obj: T) -> T:
         """
         规范化专家模板字段
 

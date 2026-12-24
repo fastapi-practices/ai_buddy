@@ -126,7 +126,7 @@ async def get_ai_buddy_conversations_paginated(
         surface=query.surface,
         agent_mode=query.agent_mode,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=CursorPageData[GetAIBuddyConversationListDetail].model_validate(data))
 
 
 @router.get(

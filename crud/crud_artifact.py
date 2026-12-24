@@ -1,10 +1,11 @@
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
-from backend.plugin.ai_buddy.crud.helpers import orm_values
+from backend.plugin.ai_buddy.crud.helpers import created_model, orm_values
 from backend.plugin.ai_buddy.enums import AIBuddyArtifactKind
 from backend.plugin.ai_buddy.model import AIBuddyArtifact
 from backend.plugin.ai_buddy.schema.artifact import (
@@ -38,7 +39,7 @@ class CRUDAIBuddyArtifact(CRUDPlus[AIBuddyArtifact]):
         :param conversation_id: 对话 ID，空则查询用户全部产物
         :return:
         """
-        filters: dict[str, object] = {'user_id': user_id, 'deleted': 0}
+        filters: dict[str, Any] = {'user_id': user_id, 'deleted': 0}
         if kind is not None:
             filters['kind'] = kind
         if conversation_id is not None:
@@ -56,7 +57,7 @@ class CRUDAIBuddyArtifact(CRUDPlus[AIBuddyArtifact]):
         :param conversation_id: 对话 ID，空则查询用户全部产物
         :return:
         """
-        filters: dict[str, object] = {'user_id': user_id, 'deleted': 0}
+        filters: dict[str, Any] = {'user_id': user_id, 'deleted': 0}
         if conversation_id is not None:
             filters['conversation_id'] = conversation_id
         return await self.select_models_order(db, 'id', 'desc', **filters)
@@ -94,7 +95,7 @@ class CRUDAIBuddyArtifact(CRUDPlus[AIBuddyArtifact]):
             state=obj.state,
         )
         rows = await self.bulk_create_models(db, [orm_values(ins)], flush=True)
-        return rows[0]
+        return created_model(rows)
 
     async def update(self, db: AsyncSession, pk: int, obj: UpdateAIBuddyArtifactParam | dict) -> int:
         """

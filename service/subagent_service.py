@@ -122,9 +122,7 @@ class AIBuddySubagentService:
         return await ai_buddy_subagent_dao.delete(db, pk, subagent.user_id)
 
     @staticmethod
-    def _normalize(
-        *, obj: CreateAIBuddySubagentParam | UpdateAIBuddySubagentParam
-    ) -> CreateAIBuddySubagentParam | UpdateAIBuddySubagentParam:
+    def _normalize[T: CreateAIBuddySubagentParam | UpdateAIBuddySubagentParam](*, obj: T) -> T:
         """
         规范化子代理字段
 

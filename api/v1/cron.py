@@ -18,7 +18,7 @@ async def get_all_ai_buddy_crons(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetAIBuddyCronDetail]]:
     data = await ai_buddy_cron_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyCronDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -32,7 +32,7 @@ async def get_ai_buddy_cron(
     pk: Annotated[int, Path(description='任务 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyCronDetail]:
     data = await ai_buddy_cron_service.get(db=db, pk=pk, user_id=request.user.id)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyCronDetail.model_validate(data))
 
 
 @router.post(

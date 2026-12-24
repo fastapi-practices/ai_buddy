@@ -1,8 +1,7 @@
-import sqlalchemy as sa
-
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
+from backend.plugin.ai_buddy.crud.helpers import created_model
 from backend.plugin.ai_buddy.model.workspace_file import AIBuddyWorkspaceFile
 
 
@@ -79,7 +78,7 @@ class CRUDAIBuddyWorkspaceFile(CRUDPlus[AIBuddyWorkspaceFile]):
             ],
             flush=True,
         )
-        return rows[0]
+        return created_model(rows)
 
     async def update_if_revision(self, db: AsyncSession, pk: int, revision: int, obj: dict) -> int:
         """
@@ -91,13 +90,7 @@ class CRUDAIBuddyWorkspaceFile(CRUDPlus[AIBuddyWorkspaceFile]):
         :param obj: 文件更新字段
         :return:
         """
-        result = await db.execute(
-            sa
-            .update(self.model)
-            .where(self.model.id == pk, self.model.revision == revision, self.model.deleted == 0)
-            .values(**obj)
-        )
-        return result.rowcount or 0
+        return await self.update_model_by_column(db, obj, id=pk, revision=revision, deleted=0, allow_multiple=True)
 
 
 ai_buddy_workspace_file_dao: CRUDAIBuddyWorkspaceFile = CRUDAIBuddyWorkspaceFile(AIBuddyWorkspaceFile)

@@ -34,7 +34,7 @@ async def get_all_ai_buddy_knowledge_documents(
         user_id=request.user.id,
         include_content=query.include_content,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=[GetAIBuddyKnowledgeDetail.model_validate(item) for item in data])
 
 
 @router.get(
@@ -56,7 +56,7 @@ async def get_ai_buddy_knowledge_documents_paginated(
         is_superuser=request.user.is_superuser,
         include_content=query.include_content,
     )
-    return response_base.success(data=page_data)
+    return response_base.success(data=PageData[GetAIBuddyKnowledgeDetail].model_validate(page_data))
 
 
 @router.get(
@@ -71,7 +71,7 @@ async def get_ai_buddy_knowledge_document(
     doc_id: Annotated[int, Path(description='知识文档 ID')],
 ) -> ResponseSchemaModel[GetAIBuddyKnowledgeDetail]:
     data = await ai_buddy_knowledge_service.get(db=db, pk=doc_id, user_id=request.user.id, knowledge_base_id=pk)
-    return response_base.success(data=data)
+    return response_base.success(data=GetAIBuddyKnowledgeDetail.model_validate(data))
 
 
 @router.get(
