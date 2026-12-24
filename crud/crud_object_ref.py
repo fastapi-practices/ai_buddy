@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -11,71 +12,50 @@ from backend.plugin.ai_buddy.model.object_ref import AIBuddyObjectRef
 class CRUDAIBuddyObjectRef(CRUDPlus[AIBuddyObjectRef]):
     """AI 统一对象引用数据库操作类"""
 
-    async def get_by_owner(
-        self, db: AsyncSession, object_id: int, owner_type: str, owner_id: str
-    ) -> AIBuddyObjectRef | None:
-        """
-        获取指定引用方的引用
-
-        :param db: 数据库会话
-        :param object_id: 对象 ID
-        :param owner_type: 引用方类型
-        :param owner_id: 引用方 ID
-        :return:
-        """
-        return await self.select_model_by_column(db, object_id=object_id, owner_type=owner_type, owner_id=owner_id)
-
-    async def get_all_by_owner(self, db: AsyncSession, owner_type: str, owner_id: str) -> Sequence[AIBuddyObjectRef]:
-        """
-        获取指定引用方持有的全部引用
-
-        :param db: 数据库会话
-        :param owner_type: 引用方类型
-        :param owner_id: 引用方 ID
-        :return:
-        """
-        stmt = select(self.model).where(self.model.owner_type == owner_type, self.model.owner_id == owner_id)
-        return (await db.execute(stmt.order_by(self.model.id.asc()))).scalars().all()
-
-    @staticmethod
-    async def count(db: AsyncSession, object_id: int) -> int:
-        """
-        统计对象的引用数
-
-        :param db: 数据库会话
-        :param object_id: 对象 ID
-        :return:
-        """
-        stmt = select(func.count()).select_from(AIBuddyObjectRef).where(AIBuddyObjectRef.object_id == object_id)
-        return (await db.execute(stmt)).scalar_one()
-
-    async def create(self, db: AsyncSession, obj: AIBuddyObjectRef) -> None:
-        """
-        创建引用
-
-        :param db: 数据库会话
-        :param obj: 引用
-        :return:
-        """
-        await self.bulk_create_models(db, [orm_values(obj)], flush=True)
-
-    @staticmethod
-    async def delete_by_owner(db: AsyncSession, object_id: int, owner_type: str, owner_id: str) -> int:
-        """
-        删除指定引用方的引用
-
-        :param db: 数据库会话
-        :param object_id: 对象 ID
-        :param owner_type: 引用方类型
-        :param owner_id: 引用方 ID
-        :return:
-        """
-        stmt = delete(AIBuddyObjectRef).where(
-            AIBuddyObjectRef.object_id == object_id,
-            AIBuddyObjectRef.owner_type == owner_type,
-            AIBuddyObjectRef.owner_id == owner_id,
+    async def get_counts(self, db: AsyncSession, object_ids: Sequence[int]) -> dict[int, int]:
+        """按对象分组统计当前批次的有效引用数"""
+        if not object_ids:
+            return {}
+        stmt = (
+            select(self.model.object_id, func.count())
+            .where(self.model.object_id.in_(object_ids), self.model.deleted == 0)
+            .group_by(self.model.object_id)
         )
-        return (await db.execute(stmt)).rowcount
+        return dict((await db.execute(stmt)).tuples().all())
+
+    async def add_by_owner(
+        self, db: AsyncSession, *, object_ids: Sequence[int], owner_type: str, owner_id: str
+    ) -> set[int]:
+        """按引用唯一约束去重，仅返回本次实际新增引用的对象 ID"""
+        if not object_ids:
+            return set()
+        stmt = (
+            insert(self.model)
+            .on_conflict_do_nothing(constraint='uk_ai_buddy_object_ref_owner')
+            .returning(self.model.object_id)
+        )
+        rows = [
+            orm_values(AIBuddyObjectRef(object_id=pk, owner_type=owner_type, owner_id=owner_id)) for pk in object_ids
+        ]
+        return set(await db.scalars(stmt, rows))
+
+    async def delete_by_owner(
+        self, db: AsyncSession, *, object_ids: Sequence[int], owner_type: str, owner_id: str
+    ) -> set[int]:
+        """删除指定引用方的当前批次引用，返回实际移除的对象 ID 用于审计"""
+        if not object_ids:
+            return set()
+        stmt = (
+            delete(self.model)
+            .where(
+                self.model.object_id.in_(object_ids),
+                self.model.owner_type == owner_type,
+                self.model.owner_id == owner_id,
+                self.model.deleted == 0,
+            )
+            .returning(self.model.object_id)
+        )
+        return set(await db.scalars(stmt))
 
 
 ai_buddy_object_ref_dao: CRUDAIBuddyObjectRef = CRUDAIBuddyObjectRef(AIBuddyObjectRef)

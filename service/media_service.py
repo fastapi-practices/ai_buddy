@@ -13,8 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.common.log import log
 from backend.database.db import async_db_session
 from backend.plugin.ai_buddy.crud.crud_conversation import ai_buddy_conversation_dao
-from backend.plugin.ai_buddy.crud.crud_object import ai_buddy_object_dao
-from backend.plugin.ai_buddy.enums import AIBuddyConversationSource, AIBuddyObjectKind, AIBuddyObjectLocation
+from backend.plugin.ai_buddy.enums import AIBuddyConversationSource, AIBuddyObjectKind
 from backend.plugin.ai_buddy.model.conversation import AIBuddyConversation
 from backend.plugin.ai_buddy.service.object_service import ai_buddy_object_service
 from backend.plugin.s3.crud.crud_storage import s3_storage_dao
@@ -235,10 +234,9 @@ async def _track_attachments(
     conversation = await ai_buddy_conversation_dao.get_by_conversation_id(db, conversation_id)
     if conversation is None:
         return
-    for item in {entry['object_key']: entry for entry in written}.values():
-        await ai_buddy_object_service.track_conversation_attachment(
-            db=db, user_id=conversation.user_id, conversation_id=conversation_id, storage_id=storage_id, **item
-        )
+    await ai_buddy_object_service.track_conversation_attachments(
+        db=db, user_id=conversation.user_id, conversation_id=conversation_id, storage_id=storage_id, written=written
+    )
 
 
 def _collect_attachment_refs(node: object, found: set[tuple[int, str]]) -> None:
@@ -279,13 +277,9 @@ async def track_copied_attachments(
     """
     found: set[tuple[int, str]] = set()
     _collect_attachment_refs(payloads, found)
-    for storage_id, object_key in sorted(found):
-        stored = await ai_buddy_object_dao.get_by_key(db, AIBuddyObjectLocation.s3.value, storage_id, object_key)
-        # 只引用本人的对象，旧版共享键的对象可能属于他人
-        if stored is not None and stored.user_id == user_id:
-            await ai_buddy_object_service.add_reference(
-                db=db, obj=stored, owner_type='conversation', owner_id=conversation_id, actor_id=user_id
-            )
+    await ai_buddy_object_service.copy_attachment_references(
+        db=db, keys=found, conversation_id=conversation_id, user_id=user_id
+    )
 
 
 def _has_binary(node: object) -> bool:
