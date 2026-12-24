@@ -1,3 +1,5 @@
+import hashlib
+
 import anyio
 
 from opensandbox.config import ConnectionConfig
@@ -30,15 +32,22 @@ def has_server_sandbox() -> bool:
 
 def _connection_config() -> ConnectionConfig:
     """构建 OpenSandbox 连接配置"""
-    domain = settings.AI_BUDDY_OPENSANDBOX_DOMAIN.strip()
-    if not domain:
-        raise errors.RequestError(msg='未配置 OpenSandbox 服务地址')
+    reason = sandbox_unavailable_reason()
+    if reason:
+        raise errors.RequestError(msg=reason)
     return ConnectionConfig(
-        domain=domain,
+        domain=settings.AI_BUDDY_OPENSANDBOX_DOMAIN.strip(),
         api_key=settings.AI_BUDDY_OPENSANDBOX_API_KEY.strip() or None,
         protocol=settings.AI_BUDDY_OPENSANDBOX_PROTOCOL,
         use_server_proxy=True,
     )
+
+
+def _workspace_prefix() -> str:
+    """按部署和运行时隔离登记，避免升级或切换服务端时接回旧实例"""
+    config = _connection_config()
+    endpoint = hashlib.sha256(f'{config.protocol}://{config.domain}'.encode()).hexdigest()[:16]
+    return f'kata:{endpoint}:'
 
 
 async def _attach_opensandbox(sandbox_ref: str, *, conversation_id: str, user_id: int) -> OpenSandboxWorkspace | None:
@@ -142,14 +151,14 @@ async def open_sandbox(*, conversation_id: str, user_id: int) -> OpenSandboxWork
         raise errors.RequestError(msg=f'服务端沙箱当前不可用：{reason}')
     async with async_db_session.begin() as db:
         stored = await ai_buddy_sandbox_workspace_dao.get(db, user_id, conversation_id)
-    sandbox = (
-        await _attach_opensandbox(stored.sandbox_ref, conversation_id=conversation_id, user_id=user_id)
-        if stored is not None
-        else None
-    )
+    prefix = _workspace_prefix()
+    sandbox = None
+    if stored is not None and stored.sandbox_ref.startswith(prefix):
+        sandbox_ref = stored.sandbox_ref.removeprefix(prefix)
+        sandbox = await _attach_opensandbox(sandbox_ref, conversation_id=conversation_id, user_id=user_id)
+        if sandbox is None:
+            await _destroy(sandbox_ref)
     if sandbox is None:
-        if stored is not None:
-            await _destroy(stored.sandbox_ref)
         sandbox, ref = await _create_opensandbox(conversation_id=conversation_id, user_id=user_id)
         try:
             async with async_db_session.begin() as db:
@@ -158,7 +167,7 @@ async def open_sandbox(*, conversation_id: str, user_id: int) -> OpenSandboxWork
                     await ai_buddy_sandbox_workspace_dao.get(db, user_id, conversation_id),
                     user_id=user_id,
                     conversation_id=conversation_id,
-                    sandbox_ref=ref,
+                    sandbox_ref=prefix + ref,
                 )
         except BaseException:
             with anyio.CancelScope(shield=True):
@@ -181,5 +190,6 @@ async def destroy_conversation_sandbox(*, user_id: int, conversation_id: str) ->
     async with async_db_session.begin() as db:
         record = await ai_buddy_sandbox_workspace_dao.get(db, user_id, conversation_id)
         if record is not None:
-            await _destroy(record.sandbox_ref)
+            if has_server_sandbox() and record.sandbox_ref.startswith(prefix := _workspace_prefix()):
+                await _destroy(record.sandbox_ref.removeprefix(prefix))
             await ai_buddy_sandbox_workspace_dao.delete(db, record)

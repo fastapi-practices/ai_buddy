@@ -10,14 +10,6 @@
 
 - 应用级插件
 
-## 工具权限预设
-
-- 内置 `strict`、`balanced`、`convenience` 三个预设，由幂等 SQL 初始化
-- 普通用户只能使用系统预设，复制为自己的预设后可按工具修改 `allow / ask / deny`
-- 未知工具默认 `ask`，不会因为未配置规则而自动放行
-- 客户端可以覆盖本轮工具策略，但任何 `deny` 都不能被绕过
-- 首版只支持工具级 `match_kind=any`，命令内容和参数不参与预设匹配
-
 ## 配置说明
 
 在 `backend/.env` 中添加以下内容：
@@ -26,7 +18,7 @@
 # [ Plugin ] ai_buddy
 AI_BUDDY_QDRANT_URL='http://127.0.0.1:6333'
 AI_BUDDY_QDRANT_API_KEY=''
-# 工作模式的服务端沙箱固定使用服务器自部署的 OpenSandbox，留空服务地址则不装配沙箱工具
+# 云端使用 OpenSandbox + Kata，留空服务地址时关闭云端工具
 AI_BUDDY_OPENSANDBOX_DOMAIN='127.0.0.1:8090'
 AI_BUDDY_OPENSANDBOX_API_KEY='ai-buddy-opensandbox-local'
 AI_BUDDY_OPENSANDBOX_PROTOCOL='http'
@@ -70,6 +62,9 @@ AI_BUDDY_AGENT_STEP_PERSISTENCE_ENABLED = true
 AI_BUDDY_AGENT_FALLBACK_MODELS = ""
 AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED = true
 AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX = 3
+AI_BUDDY_AGENT_SUBAGENT_REQUEST_LIMIT = 12
+AI_BUDDY_AGENT_SUBAGENT_TOOL_CALLS_LIMIT = 24
+AI_BUDDY_AGENT_SUBAGENT_TOKEN_LIMIT = 120000
 AI_BUDDY_AGENT_DURABILITY_ENABLED = false
 AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED = true
 AI_BUDDY_AGENT_DURABILITY_RECOVERY_INTERVAL_SECONDS = 60
@@ -96,7 +91,7 @@ AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES = 30
 AI_BUDDY_MCP_OAUTH_REDIRECT_URI = ""
 ```
 
-在 `backend/core/conf.py` 中添加以下内容：
+当前项目的 `backend/core/conf.py` 已包含以下字段：
 
 ```python
 ##################################################
@@ -105,9 +100,9 @@ AI_BUDDY_MCP_OAUTH_REDIRECT_URI = ""
 # .env
 AI_BUDDY_QDRANT_URL: str = 'http://127.0.0.1:6333'
 AI_BUDDY_QDRANT_API_KEY: str = ''
-AI_BUDDY_OPENSANDBOX_DOMAIN: str = '127.0.0.1:8090'
-AI_BUDDY_OPENSANDBOX_API_KEY: str = 'ai-buddy-opensandbox-local'
-AI_BUDDY_OPENSANDBOX_PROTOCOL: str = 'http'
+AI_BUDDY_OPENSANDBOX_DOMAIN: str = ''
+AI_BUDDY_OPENSANDBOX_API_KEY: str = ''
+AI_BUDDY_OPENSANDBOX_PROTOCOL: Literal['http', 'https'] = 'http'
 AI_BUDDY_EXA_API_KEY: str = ''
 AI_BUDDY_KEENABLE_API_KEY: str = ''
 AI_BUDDY_TAVILY_API_KEY: str = ''
@@ -120,6 +115,57 @@ AI_BUDDY_OPEN_MINERU_API_KEY: str = ''
 AI_BUDDY_DOC2X_API_KEY: str = ''
 AI_BUDDY_MISTRAL_API_KEY: str = ''
 AI_BUDDY_PADDLEOCR_API_URL: str = ''
+
+# 基础配置（in plugin.toml）
+AI_BUDDY_COMPACTION_KEEP_MESSAGES: int
+AI_BUDDY_COMPACTION_MAX_MESSAGES: int
+AI_BUDDY_HTTP_MAX_RETRIES: int
+AI_BUDDY_MCP_MAX_RETRIES: int
+AI_BUDDY_DOCUMENT_EXTRACT_BACKEND: str
+AI_BUDDY_UNSTRUCTURED_API_URL: str
+AI_BUDDY_DOC2X_API_URL: str
+AI_BUDDY_MISTRAL_API_URL: str
+AI_BUDDY_EMBEDDING_BACKEND: str
+AI_BUDDY_ONNX_EMBEDDING_MODEL: str
+AI_BUDDY_OCR_BACKEND: str
+AI_BUDDY_RAG_CHUNK_CHARS: int
+AI_BUDDY_RAG_CHUNK_OVERLAP: int
+AI_BUDDY_RAG_TOP_K: int
+AI_BUDDY_QDRANT_COLLECTION: str
+AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED: bool
+AI_BUDDY_AGENT_INCLUDE_TOOL_RETURN_SCHEMAS: bool
+AI_BUDDY_AGENT_THREAD_EXECUTOR_MAX_WORKERS: int
+AI_BUDDY_AGENT_STEP_PERSISTENCE_ENABLED: bool
+AI_BUDDY_AGENT_FALLBACK_MODELS: str
+AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED: bool
+AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX: int
+AI_BUDDY_AGENT_SUBAGENT_REQUEST_LIMIT: int
+AI_BUDDY_AGENT_SUBAGENT_TOOL_CALLS_LIMIT: int
+AI_BUDDY_AGENT_SUBAGENT_TOKEN_LIMIT: int
+AI_BUDDY_AGENT_DURABILITY_ENABLED: bool
+AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED: bool
+AI_BUDDY_AGENT_DURABILITY_RECOVERY_INTERVAL_SECONDS: int
+AI_BUDDY_AGENT_DURABILITY_STALE_SECONDS: int
+AI_BUDDY_AGENT_RUN_TIMEOUT_SECONDS: int
+AI_BUDDY_AGENT_TOOL_TIMEOUT_SECONDS: int
+AI_BUDDY_AGENT_RETRIES: int
+AI_BUDDY_OBJECT_GC_GRACE_HOURS: int
+AI_BUDDY_OBJECT_GC_INTERVAL_SECONDS: int
+AI_BUDDY_ATTACHMENT_MAX_BYTES: int
+AI_BUDDY_KNOWLEDGE_MAX_FILES: int
+AI_BUDDY_KNOWLEDGE_MAX_TOTAL_BYTES: int
+AI_BUDDY_KNOWLEDGE_MAX_PDF_PAGES: int
+AI_BUDDY_KNOWLEDGE_MAX_IMAGES: int
+AI_BUDDY_KNOWLEDGE_MAX_IMAGE_BYTES: int
+AI_BUDDY_KNOWLEDGE_MAX_IMAGE_PIXELS: int
+AI_BUDDY_OCR_TIMEOUT_SECONDS: int
+AI_BUDDY_AGENT_BASH_TIMEOUT_SECONDS: int
+AI_BUDDY_AGENT_MAX_FILE_BYTES: int
+AI_BUDDY_AGENT_SANDBOX_IMAGE: str
+AI_BUDDY_AGENT_SANDBOX_CPU: str
+AI_BUDDY_AGENT_SANDBOX_MEMORY: str
+AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES: int
+AI_BUDDY_MCP_OAUTH_REDIRECT_URI: str
 ```
 
 ## 配置项说明
@@ -139,19 +185,22 @@ AI_BUDDY_PADDLEOCR_API_URL: str = ''
 - `AI_BUDDY_RAG_CHUNK_OVERLAP`：控制相邻知识切片的重叠字符数
 - `AI_BUDDY_RAG_TOP_K`：控制知识语义检索返回的条数
 - `AI_BUDDY_QDRANT_COLLECTION`：控制知识向量写入的 Qdrant 集合名称
-- `AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED`：控制是否用 Pydantic AI 原生 OTel 追踪 Agent、模型请求和工具调用
+- `AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED`：控制是否用 Pydantic AI 原生 OTel 追踪主代理、子代理、模型请求和工具调用，省略消息正文与二进制内容
 - `AI_BUDDY_AGENT_INCLUDE_TOOL_RETURN_SCHEMAS`：控制是否把工具返回结构告知模型
 - `AI_BUDDY_AGENT_THREAD_EXECUTOR_MAX_WORKERS`：控制同步工具共享线程池的最大线程数
 - `AI_BUDDY_AGENT_STEP_PERSISTENCE_ENABLED`：控制是否持久化每步快照、事件和工具副作用台账，关闭后对话历史检索能力一并停用
 - `AI_BUDDY_AGENT_FALLBACK_MODELS`：控制主模型失败时依次尝试的备用模型，格式为逗号分隔的供应商 ID 与模型 ID 组合
 - `AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_ENABLED`：控制模型能否在运行中创建临时子代理
 - `AI_BUDDY_AGENT_DYNAMIC_SUBAGENTS_MAX`：控制单轮运行最多可创建的临时子代理数量
+- `AI_BUDDY_AGENT_SUBAGENT_REQUEST_LIMIT`：限制单次委派的模型请求次数
+- `AI_BUDDY_AGENT_SUBAGENT_TOOL_CALLS_LIMIT`：限制单次委派的工具调用次数
+- `AI_BUDDY_AGENT_SUBAGENT_TOKEN_LIMIT`：限制单次委派的累计输入和输出 Token 数
 - `AI_BUDDY_AGENT_DURABILITY_ENABLED`：控制是否启用容灾执行，开启后记录步骤快照，被中断的对话由后台任务从快照续跑
 - `AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED`：控制是否开启容灾巡检后台任务，用于兜底恢复卡在等待状态的容灾工作流
 - `AI_BUDDY_AGENT_DURABILITY_RECOVERY_INTERVAL_SECONDS`：控制容灾巡检后台任务的扫描间隔秒数
 - `AI_BUDDY_AGENT_DURABILITY_STALE_SECONDS`：控制助手消息静默多久判定为中断并触发恢复
 - `AI_BUDDY_AGENT_RUN_TIMEOUT_SECONDS`：控制单次运行的默认时限，客户端传入的执行时限不能超过它
-- `AI_BUDDY_AGENT_TOOL_TIMEOUT_SECONDS`：控制单次工具调用的时限
+- `AI_BUDDY_AGENT_TOOL_TIMEOUT_SECONDS`：控制普通函数工具执行时限，人工交互单独计时
 - `AI_BUDDY_AGENT_RETRIES`：控制 Agent 层的工具与输出校验重试次数，网络重试只由 `AI_BUDDY_HTTP_MAX_RETRIES` 负责，两层互不叠加
 - `AI_BUDDY_OBJECT_GC_GRACE_HOURS`：控制统一对象失去全部引用后，墓碑保留多久才允许物理删除
 - `AI_BUDDY_OBJECT_GC_INTERVAL_SECONDS`：控制后台物理回收无引用对象的间隔秒数，0 表示关闭，只能手动回收
@@ -173,20 +222,18 @@ AI_BUDDY_PADDLEOCR_API_URL: str = ''
 
 ## 使用方式
 
-1. 安装并启用参数配置、S3 和 AI Buddy 插件，完成数据库初始化并执行 `sql/postgresql/init_permission.sql` 后重启后端服务；雪花主键使用 `init_snowflake_permission.sql`
-2. 安装配套前端插件，在后台配置默认 S3 存储、供应商、模型和默认模型，并维护系统内置资源
-3. 在客户端选择模型和助手，发起对话或工作任务，管理个人 MCP、知识、技能与产物；通道绑定和对话定时也在客户端完成
-4. 知识库支持 Markdown、TXT、CSV、JSON、HTML、XML、YAML、常见源码、PDF、Word、PowerPoint、Excel、图片和 zip；客户端在本地完成 OCR，并通过 `texts`（JSON，键为文件名或 zip 内路径）提交文本，客户端入口不接受服务端 OCR；后台管理入口使用 `AI_BUDDY_OCR_BACKEND` 指定的服务端引擎处理图片和扫描页，不再提供服务器系统 OCR，也没有自动回退
-5. 上传的原始文件始终保留在 S3，图片仍以图片保存，OCR 只生成用于检索的抽取正文；知识详情的原始文件入口可读取原始文件
-   使用本地 ONNX 向量模型时，完整的旧模型缓存可直接复用。下载受网络限制时，可在服务进程环境中设置 `HF_HUB_DISABLE_XET=1`，通过 HTTP 下载
-6. 服务端沙箱只提供 OpenSandbox，必须由运维在服务器自部署 OpenSandbox 服务端并远程运行，不在用户本机启动
-7. 工作模式只有已配置可用服务端沙箱时才装配沙箱工具，用于生成和编辑 Excel、PPT、Word、PDF；未配置沙箱时禁用这些工具
-8. 需要容灾时开启 `AI_BUDDY_AGENT_DURABILITY_ENABLED`，被中断的对话会由后台任务按步骤快照自动续跑
-9. 运行机制与执行环境准备见 [架构文档](架构.md)
+安装前请核对依赖约束。当前 xAI SDK 需要 `packaging>=25,<26`，与要求 `packaging>=26.4` 的主项目版本无法在同一环境中解析依赖
+
+1. 安装并启用参数配置、S3 和 AI Buddy 插件，完成数据库初始化
+2. 在 `sql/postgresql` 下手动执行 `init_permission.sql` 初始化工具权限预设，按需依次执行 `init_mcp.sql`、`init_assistant.sql`、`init_expert.sql`、`init_quick_phrase.sql` 和 `init_subagent.sql` 导入内置资源。雪花主键模式统一使用对应的 `init_snowflake_*.sql`，完成后重启后端
+3. 安装配套前端插件，在后台配置默认 S3 存储、供应商和默认模型，在客户端选择模型和助手发起对话
+4. 云端工作模式使用自部署的 OpenSandbox 和 Kata。上线前替换示例密钥，按[沙箱部署说明](架构.md#35-工作模式沙箱)验证运行时和出网限制。桌面端可在通用设置中启用本地沙箱
+5. 按需开启 `AI_BUDDY_AGENT_DURABILITY_ENABLED` 保存步骤快照，同时启用 `AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED` 后可自动续跑符合条件的中断任务
 
 ## 卸载说明
 
-- 停用相关通道与定时任务，卸载插件并移除相关环境变量和参数配置
+- 停用相关通道和定时任务，卸载依赖本插件的配套插件后再卸载 AI Buddy
+- 删除 `backend/core/conf.py` 中的 AI Buddy 配置声明，清理 `backend/.env` 中的对应环境变量，重启后端
 - 清理配套前端与客户端集成，按保留需求处理存储数据和远程执行服务
 
 ## 联系方式
