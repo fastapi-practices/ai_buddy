@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
+from pydantic_ai import ModelSettings
 from pydantic_ai.images import ImageGenerationModel
 from pydantic_ai.images.xai import XaiImageGenerationModel
 from pydantic_ai.models import Model
@@ -28,7 +29,7 @@ class XaiAdapter(ProviderAdapter):
     """
 
     provider_type: ClassVar[AIBuddyProviderType] = AIBuddyProviderType.xai
-    settings_cls: ClassVar[type] = XaiModelSettings
+    settings_cls: ClassVar[type[ModelSettings]] = XaiModelSettings
     capabilities: ClassVar[ProviderCapabilities] = ProviderCapabilities(
         excluded_setting_fields=frozenset({'timeout', 'seed', 'logit_bias'}),
         supports_image_generation=False,

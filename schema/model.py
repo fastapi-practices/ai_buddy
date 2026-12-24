@@ -77,7 +77,6 @@ class AIBuddyModelSchemaBase(SchemaBase):
 
     provider_id: int = Field(description='供应商 ID')
     model_id: str = Field(description='模型 ID')
-    name: str | None = Field(None, description='模型名称')
     kind: AIBuddyModelKind = Field(description='模型类型')
     capabilities: list[AIBuddyModelCapability] = Field(default_factory=list, description='模型行为能力')
     input_modalities: list[AIBuddyModelModality] | None = Field(None, description='模型输入模态；空值表示未知')
@@ -115,14 +114,16 @@ class AIBuddyModelSchemaBase(SchemaBase):
 class CreateAIBuddyModelParam(AIBuddyModelSchemaBase):
     """创建 AI 模型参数"""
 
+    name: str | None = Field(None, description='模型名称')
 
-class CreateMyAIBuddyModelParam(AIBuddyModelSchemaBase):
+
+class CreateMyAIBuddyModelParam(CreateAIBuddyModelParam):
     """客户端创建模型参数"""
 
     status: StatusType = Field(default=StatusType.enable, description='状态')
 
 
-class UpdateAIBuddyModelParam(AIBuddyModelSchemaBase):
+class UpdateAIBuddyModelParam(CreateAIBuddyModelParam):
     """更新 AI 模型参数"""
 
 
@@ -156,6 +157,7 @@ class GetAIBuddyModelDetail(AIBuddyModelSchemaBase):
 class GetMyAIBuddyModelDetail(AIBuddyModelSchemaBase):
     """客户端模型详情"""
 
+    name: str | None = Field(None, description='模型名称')
     id: int = Field(description='模型 ID')
     created_time: datetime = Field(description='创建时间')
     updated_time: datetime | None = Field(None, description='更新时间')

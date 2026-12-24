@@ -2,6 +2,7 @@ from typing import ClassVar
 
 import httpx2
 
+from pydantic_ai import ModelSettings
 from pydantic_ai.images import ImageGenerationModel
 from pydantic_ai.images.google import GoogleImageGenerationModel
 from pydantic_ai.models import Model
@@ -16,7 +17,7 @@ class GoogleAdapter(ProviderAdapter):
     """Google 供应商适配器"""
 
     provider_type: ClassVar[AIBuddyProviderType] = AIBuddyProviderType.google
-    settings_cls: ClassVar[type] = GoogleModelSettings
+    settings_cls: ClassVar[type[ModelSettings]] = GoogleModelSettings
     capabilities: ClassVar[ProviderCapabilities] = ProviderCapabilities(
         excluded_setting_fields=frozenset({'parallel_tool_calls', 'logit_bias'}),
         supports_image_generation=False,

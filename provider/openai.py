@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from functools import cached_property
 from typing import Any, ClassVar, override
 
 import httpx2
@@ -6,7 +7,7 @@ import httpx2
 from openai import AsyncOpenAI
 from openai.resources.embeddings import AsyncEmbeddings
 from openai.types import CreateEmbeddingResponse
-from pydantic_ai import Embedder
+from pydantic_ai import Embedder, ModelSettings
 from pydantic_ai.embeddings.openai import OpenAIEmbeddingModel
 from pydantic_ai.images import ImageGenerationModel
 from pydantic_ai.models import Model
@@ -41,6 +42,15 @@ class _OrderedEmbeddings(AsyncEmbeddings):
         return response
 
 
+class _EmbeddingClient(AsyncOpenAI):
+    """使用按输入索引排序的向量接口"""
+
+    @cached_property
+    def embeddings(self) -> _OrderedEmbeddings:
+        """复用当前客户端的传输和鉴权"""
+        return _OrderedEmbeddings(self)
+
+
 async def embed_openai_documents(
     *, model_name: str, base_url: str, api_key: str, texts: Sequence[str]
 ) -> list[list[float]]:
@@ -53,8 +63,7 @@ async def embed_openai_documents(
     :param texts: 待向量化的文本
     :return:
     """
-    async with AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=30, max_retries=0) as client:
-        client.embeddings = _OrderedEmbeddings(client)
+    async with _EmbeddingClient(base_url=base_url, api_key=api_key, timeout=30, max_retries=0) as client:
         embedder = Embedder(OpenAIEmbeddingModel(model_name, provider=OpenAIProvider(openai_client=client)))
         result = await embedder.embed_documents(texts, settings={'extra_body': {'encoding_format': 'float'}})
         return [[float(value) for value in vector] for vector in result.embeddings]
@@ -64,7 +73,7 @@ class OpenAIAdapter(ProviderAdapter):
     """OpenAI Chat 供应商适配器"""
 
     provider_type: ClassVar[AIBuddyProviderType] = AIBuddyProviderType.openai
-    settings_cls: ClassVar[type] = OpenAIChatModelSettings
+    settings_cls: ClassVar[type[ModelSettings]] = OpenAIChatModelSettings
     capabilities: ClassVar[ProviderCapabilities] = ProviderCapabilities(
         excluded_setting_fields=frozenset(),
         supports_image_generation=False,

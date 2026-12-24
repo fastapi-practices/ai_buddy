@@ -3,6 +3,7 @@ from typing import ClassVar
 import httpx2
 
 from openai import AsyncOpenAI
+from pydantic_ai import ModelSettings
 from pydantic_ai.models import Model
 from pydantic_ai.models.openrouter import OpenRouterModel, OpenRouterModelSettings
 from pydantic_ai.providers.openrouter import OpenRouterProvider
@@ -22,7 +23,7 @@ class OpenRouterAdapter(ProviderAdapter):
     """OpenRouter 供应商适配器"""
 
     provider_type: ClassVar[AIBuddyProviderType] = AIBuddyProviderType.openrouter
-    settings_cls: ClassVar[type] = OpenRouterModelSettings
+    settings_cls: ClassVar[type[ModelSettings]] = OpenRouterModelSettings
     capabilities: ClassVar[ProviderCapabilities] = ProviderCapabilities(
         excluded_setting_fields=frozenset(),
         supports_image_generation=False,

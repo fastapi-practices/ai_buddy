@@ -1,5 +1,3 @@
-from typing import cast
-
 from pydantic_ai import ModelSettings
 
 from backend.plugin.ai_buddy.provider.base import COMMON_MODEL_SETTING_FIELDS, ProviderAdapter
@@ -24,7 +22,7 @@ def build_model_settings(
     :return:
     """
     included = COMMON_MODEL_SETTING_FIELDS - adapter.capabilities['excluded_setting_fields']
-    payload = forwarded_props.model_dump(include=included, exclude_unset=True, exclude_none=True)
+    payload = forwarded_props.model_dump(include=set(included), exclude_unset=True, exclude_none=True)
     if 'parallel_tool_calls' in included:
         payload['parallel_tool_calls'] = True
     extra = getattr(forwarded_props, 'extra_body', None) or {}
@@ -42,4 +40,4 @@ def build_model_settings(
         current = payload.get('max_tokens')
         if current is not None and current > max_output_tokens:
             payload['max_tokens'] = max_output_tokens
-    return cast('ModelSettings', adapter.settings_cls(**payload))
+    return adapter.settings_cls(**payload)

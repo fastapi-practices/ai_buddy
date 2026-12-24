@@ -1,7 +1,8 @@
 from collections.abc import Sequence
+from itertools import batched
 from typing import Any
 
-from sqlalchemy import Select
+from sqlalchemy import Select, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -36,6 +37,23 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         :return:
         """
         return await self.select_model_by_column(db, model_id=model_id, provider_id=provider_id, deleted=0)
+
+    async def get_by_bindings(
+        self, db: AsyncSession, bindings: set[tuple[int, str]]
+    ) -> dict[tuple[int, str], AIBuddyModel]:
+        """
+        按本批供应商和模型的组合键查询，避免匹配到其他供应商的同名模型
+
+        :param db: 数据库会话
+        :param bindings: 供应商 ID 和模型 ID 的组合
+        :return:
+        """
+        if not bindings:
+            return {}
+        stmt = select(self.model).where(
+            tuple_(self.model.provider_id, self.model.model_id).in_(bindings), self.model.deleted == 0
+        )
+        return {(row.provider_id, row.model_id): row for row in await db.scalars(stmt)}
 
     async def get_by_ids(self, db: AsyncSession, pks: list[int]) -> Sequence[AIBuddyModel]:
         """
@@ -84,7 +102,7 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         :param capability: 模型能力
         :return:
         """
-        filters = {'deleted': 0}
+        filters: dict[str, Any] = {'deleted': 0}
         if provider_id is not None:
             filters['provider_id'] = provider_id
         if model_id is not None:
@@ -122,7 +140,7 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         :param capability: 模型能力
         :return:
         """
-        filters = {'provider_id': provider_id, 'deleted': 0}
+        filters: dict[str, Any] = {'provider_id': provider_id, 'deleted': 0}
         if status is not None:
             filters['status'] = status
         if kind is not None:
@@ -151,7 +169,7 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         """
         if not provider_ids:
             return []
-        filters = {'provider_id__in': provider_ids, 'deleted': 0}
+        filters: dict[str, Any] = {'provider_id__in': provider_ids, 'deleted': 0}
         if status is not None:
             filters['status'] = status
         return await self.select_models_order(db, ['sort', 'id'], ['asc', 'desc'], **filters)
@@ -200,27 +218,28 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         """
         return await self.update_model_by_column(db, obj.model_dump(mode='json', exclude_unset=True), id=pk, deleted=0)
 
-    async def update_architecture(self, db: AsyncSession, pk: int, obj: UpdateAIBuddyModelParam) -> int:
+    async def update_architecture(self, db: AsyncSession, updates: dict[int, UpdateAIBuddyModelParam]) -> int:
         """
-        更新模型架构配置
+        分批锁定同步期间仍有效的模型，只更新架构字段
 
         :param db: 数据库会话
-        :param pk: 模型 ID
-        :param obj: 校验后的模型参数
+        :param updates: 按模型主键索引的更新参数
         :return:
         """
-        payload = obj.model_dump(
-            mode='json',
-            include={
-                'kind',
-                'capabilities',
-                'input_modalities',
-                'thinking_policy',
-                'context_window',
-                'max_output_tokens',
-            },
-        )
-        return await self.update_model_by_column(db, payload, allow_multiple=True, id=pk, deleted=0)
+        fields = {'kind', 'capabilities', 'input_modalities', 'thinking_policy', 'context_window', 'max_output_tokens'}
+        count = 0
+        for batch in batched(sorted(updates), 200):
+            stmt = (
+                select(self.model.id)
+                .where(self.model.id.in_(batch), self.model.deleted == 0)
+                .order_by(self.model.id)
+                .with_for_update()
+            )
+            ids = await db.scalars(stmt)
+            payloads = [{'id': pk, **updates[pk].model_dump(mode='json', include=fields)} for pk in ids]
+            if payloads:
+                count += await self.bulk_update_models(db, payloads)
+        return count
 
     async def delete(self, db: AsyncSession, pks: list[int]) -> int:
         """

@@ -3,6 +3,7 @@ from typing import Any, ClassVar
 import httpx2
 
 from openai import AsyncOpenAI
+from pydantic_ai import ModelSettings
 from pydantic_ai.images import ImageGenerationModel
 from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModelSettings
@@ -25,7 +26,7 @@ class OpenAIResponsesAdapter(ProviderAdapter):
     """OpenAI Responses 供应商适配器"""
 
     provider_type: ClassVar[AIBuddyProviderType] = AIBuddyProviderType.openai_responses
-    settings_cls: ClassVar[type] = OpenAIResponsesModelSettings
+    settings_cls: ClassVar[type[ModelSettings]] = OpenAIResponsesModelSettings
     capabilities: ClassVar[ProviderCapabilities] = ProviderCapabilities(
         excluded_setting_fields=frozenset(),
         supports_image_generation=False,

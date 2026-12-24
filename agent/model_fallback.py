@@ -48,20 +48,23 @@ async def build_fallback_models(*, user_id: int | None, http_client: httpx2.Asyn
         return []
     models: list[Model] = []
     async with async_db_session() as db:
-        for provider_id, model_id in bindings:
-            try:
-                provider, model = await ai_buddy_model_service.get_enabled_binding(
-                    db=db, provider_id=provider_id, model_id=model_id, user_id=user_id
+        enabled = await ai_buddy_model_service.get_enabled_bindings(db=db, bindings=bindings, user_id=user_id)
+    for provider_id, model_id in bindings:
+        binding = enabled.get((provider_id, model_id))
+        if binding is None:
+            log.warning(f'备用模型不可用 provider_id={provider_id} model_id={model_id}')
+            continue
+        provider, model = binding
+        try:
+            adapter = get_provider_adapter(provider.type)
+            models.append(
+                adapter.create_model(
+                    model_name=model.model_id,
+                    api_key=provider.api_key,
+                    base_url=provider.api_host,
+                    http_client=http_client,
                 )
-                adapter = get_provider_adapter(provider.type)
-                models.append(
-                    adapter.create_model(
-                        model_name=model.model_id,
-                        api_key=provider.api_key,
-                        base_url=provider.api_host,
-                        http_client=http_client,
-                    )
-                )
-            except (errors.BaseExceptionError, ValueError) as exc:
-                log.warning(f'备用模型不可用 provider_id={provider_id} model_id={model_id}: {exc}')
+            )
+        except (errors.BaseExceptionError, ValueError) as exc:
+            log.warning(f'备用模型不可用 provider_id={provider_id} model_id={model_id}: {exc}')
     return models

@@ -1,7 +1,7 @@
 import base64
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from openai.types.images_response import ImagesResponse
 from pydantic_ai.images import ImageGenerationInput, ImageGenerationResult, ImageGenerationSettings
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from openai.types.image import Image
 
 
-class _UrlOnlyImageResponse(Exception):  # ruff: ignore[error-suffix-on-exception-name]
+class _UrlOnlyImageResponse(Exception):  # ruff: ignore[exception-class-without-error-suffix]
     """图片响应只有 url 没有 b64_json，需要异步下载后重新解析"""
 
     def __init__(self, prompt: str, response: ImagesResponse) -> None:
@@ -71,7 +71,7 @@ class OpenAICompatibleImageGenerationModel(OpenAIImageGenerationModel):
         :param response: 生图响应
         :return:
         """
-        if any(not item.b64_json and item.url for item in cast('list[Image]', response.data or [])):
+        if any(not item.b64_json and item.url for item in (response.data or [])):
             raise _UrlOnlyImageResponse(prompt, response)
         result = super()._map_response(prompt, response)
         result.usage.details = {k: v for k, v in result.usage.details.items() if isinstance(v, int)}

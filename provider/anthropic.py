@@ -3,6 +3,7 @@ from typing import ClassVar
 import httpx2
 
 from anthropic import AsyncAnthropic
+from pydantic_ai import ModelSettings
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel, AnthropicModelSettings
 from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -15,7 +16,7 @@ class AnthropicAdapter(ProviderAdapter):
     """Anthropic 供应商适配器"""
 
     provider_type: ClassVar[AIBuddyProviderType] = AIBuddyProviderType.anthropic
-    settings_cls: ClassVar[type] = AnthropicModelSettings
+    settings_cls: ClassVar[type[ModelSettings]] = AnthropicModelSettings
     capabilities: ClassVar[ProviderCapabilities] = ProviderCapabilities(
         excluded_setting_fields=frozenset({'seed', 'presence_penalty', 'frequency_penalty', 'logit_bias'}),
         supports_image_generation=False,

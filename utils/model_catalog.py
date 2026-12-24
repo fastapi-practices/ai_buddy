@@ -36,9 +36,7 @@ _DEFAULT_INPUT_MODALITIES: dict[AIBuddyModelKind, list[AIBuddyModelModality]] = 
 }
 
 
-def normalize_model_param(
-    obj: CreateAIBuddyModelParam | UpdateAIBuddyModelParam,
-) -> CreateAIBuddyModelParam | UpdateAIBuddyModelParam:
+def normalize_model_param[T: CreateAIBuddyModelParam | UpdateAIBuddyModelParam](obj: T) -> T:
     """
     规范化模型写入参数
 

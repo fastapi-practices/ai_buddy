@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,7 +69,7 @@ class CRUDAIBuddyProvider(CRUDPlus[AIBuddyProvider]):
         :param status: 状态
         :return:
         """
-        filters: dict[str, object] = {'deleted': 0, 'user_id': SYSTEM_OWNER_USER_ID}
+        filters: dict[str, Any] = {'deleted': 0, 'user_id': SYSTEM_OWNER_USER_ID}
         if name is not None:
             filters['name__ilike'] = f'%{name}%'
         if type is not None:
@@ -85,7 +86,7 @@ class CRUDAIBuddyProvider(CRUDPlus[AIBuddyProvider]):
         :param user_id: 用户 ID，空则只返回系统内置
         :return:
         """
-        filters: dict[str, object] = {'status': StatusType.enable.value, 'deleted': 0}
+        filters: dict[str, Any] = {'status': StatusType.enable.value, 'deleted': 0}
         if user_id is None:
             filters['user_id'] = SYSTEM_OWNER_USER_ID
         else:

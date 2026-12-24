@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from itertools import batched
 from time import perf_counter
 from typing import Any
 
@@ -42,11 +43,31 @@ from backend.plugin.ai_buddy.utils.model_catalog import (
     parse_model_capabilities,
     validate_model_binding,
 )
-from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
+from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID, is_visible_owner
 
 
 class AIBuddyModelService:
     """AI 模型服务类"""
+
+    @staticmethod
+    async def get_enabled_bindings(
+        *, db: AsyncSession, bindings: Sequence[tuple[int, str]], user_id: int | None
+    ) -> dict[tuple[int, str], tuple[AIBuddyProvider, AIBuddyModel]]:
+        """按供应商和模型组合批量筛选可见且启用的备用模型"""
+        enabled = {}
+        for batch in batched(dict.fromkeys(bindings), 200):
+            providers = await ai_buddy_provider_dao.get_by_ids(db, list({pk for pk, _ in batch}))
+            visible = {
+                row.id: row
+                for row in providers
+                if row.status == StatusType.enable
+                and (user_id is None or is_visible_owner(owner_id=row.user_id, user_id=user_id))
+            }
+            models = await ai_buddy_model_dao.get_by_bindings(db, {key for key in batch if key[0] in visible})
+            for key, model in models.items():
+                if model.status == StatusType.enable:
+                    enabled[key] = (visible[key[0]], model)
+        return enabled
 
     @staticmethod
     async def get_enabled_binding(
@@ -301,6 +322,7 @@ class AIBuddyModelService:
         catalog = await ai_buddy_model_architecture_service.fetch_catalog()
         fetched = perf_counter()
 
+        updates: dict[int, UpdateAIBuddyModelParam] = {}
         for model in models:
             provider = providers_by_id[model.provider_id]
             try:
@@ -363,12 +385,14 @@ class AIBuddyModelService:
                 )
                 validate_model_binding(kind=obj.kind, provider_type=provider.type)
             except (errors.NotFoundError, errors.RequestError, ValidationError) as exc:
-                reason = exc.errors()[0]['msg'] if isinstance(exc, ValidationError) else exc.msg
+                reason = exc.errors()[0]['msg'] if isinstance(exc, ValidationError) else exc.msg or '模型配置无效'
                 result.skipped.append(
                     GetAIBuddyModelArchitectureSyncSkippedDetail(id=model.id, model_id=model.model_id, reason=reason)
                 )
                 continue
-            result.updated_count += await ai_buddy_model_dao.update_architecture(db, model.id, obj)
+            updates[model.id] = obj
+
+        result.updated_count = await ai_buddy_model_dao.update_architecture(db, updates)
 
         finished = perf_counter()
         log.info(
