@@ -16,6 +16,7 @@
 
 ```env
 # [ Plugin ] ai_buddy
+AI_BUDDY_MCP_INTERNAL_ENDPOINTS='{}'
 AI_BUDDY_QDRANT_URL='http://127.0.0.1:6333'
 AI_BUDDY_QDRANT_API_KEY=''
 # 云端使用 OpenSandbox + Kata，留空服务地址时关闭云端工具
@@ -98,6 +99,7 @@ AI_BUDDY_MCP_OAUTH_REDIRECT_URI = ""
 # [ Plugin ] ai_buddy
 ##################################################
 # .env
+AI_BUDDY_MCP_INTERNAL_ENDPOINTS: dict[str, str] = {}
 AI_BUDDY_QDRANT_URL: str = 'http://127.0.0.1:6333'
 AI_BUDDY_QDRANT_API_KEY: str = ''
 AI_BUDDY_OPENSANDBOX_DOMAIN: str = ''
@@ -219,16 +221,52 @@ AI_BUDDY_MCP_OAUTH_REDIRECT_URI: str
 - `AI_BUDDY_AGENT_SANDBOX_MEMORY`：控制 OpenSandbox 沙箱内存限额
 - `AI_BUDDY_AGENT_SANDBOX_TIMEOUT_MINUTES`：控制 OpenSandbox 沙箱存活时间
 - `AI_BUDDY_MCP_OAUTH_REDIRECT_URI`：控制 MCP OAuth 授权回调地址
+- `AI_BUDDY_MCP_INTERNAL_ENDPOINTS` 将内置 MCP 的完整 URL 映射到固定私网 IP。例如 `{"https://tools.corp.example/mcp":"10.10.1.20"}`。默认关闭，个人配置和 OAuth 端点仍以公网规则校验
 
 ## 使用方式
 
 安装前请核对依赖约束。当前 xAI SDK 需要 `packaging>=25,<26`，与要求 `packaging>=26.4` 的主项目版本无法在同一环境中解析依赖
 
 1. 安装并启用参数配置、S3 和 AI Buddy 插件，完成数据库初始化
-2. 在 `sql/postgresql` 下手动执行 `init_permission.sql` 初始化工具权限预设，按需依次执行 `init_mcp.sql`、`init_assistant.sql`、`init_expert.sql`、`init_quick_phrase.sql` 和 `init_subagent.sql` 导入内置资源。雪花主键模式统一使用对应的 `init_snowflake_*.sql`，完成后重启后端
+2. 如需测试数据，先启动后端，等待内置技能同步完成，再运行[测试数据导入脚本](scripts/import_test_data.py)
 3. 安装配套前端插件，在后台配置默认 S3 存储、供应商和默认模型，在客户端选择模型和助手发起对话
 4. 云端工作模式使用自部署的 OpenSandbox 和 Kata。上线前替换示例密钥，按[沙箱部署说明](架构.md#35-工作模式沙箱)验证运行时和出网限制。桌面端可在通用设置中启用本地沙箱
 5. 按需开启 `AI_BUDDY_AGENT_DURABILITY_ENABLED` 保存步骤快照，同时启用 `AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED` 后可自动续跑符合条件的中断任务
+
+在 AI Buddy 插件根目录执行以下任一命令，`uv run` 会自动准备脚本依赖。脚本按 `--database-url`、`TEST_DATABASE_URL`、后端开发环境（`ENVIRONMENT=dev`）数据库配置的顺序选择连接，请先确认目标是测试库
+
+```bash
+# 交互选择主键模式
+uv run scripts/import_test_data.py
+# 自增主键
+uv run scripts/import_test_data.py auto
+# 雪花主键
+uv run scripts/import_test_data.py --mode snow
+```
+
+脚本校验主键模式后，在同一事务中执行 `sql/postgresql/test_data/auto` 或 `sql/postgresql/test_data/snow` 下的 6 份 SQL。重复导入保留已有资源，任一脚本失败时整批回滚
+
+### MCP 配置与共享
+
+远程 MCP 的请求头使用 `TOKEN_SECRET_KEY` 加密，各实例使用同一密钥，换钥前需迁移密文。请通过请求头或 OAuth 传递凭据，端点地址以明文保存
+
+- 后端仅连接 SSE 和 Streamable HTTP 服务。STDIO 由桌面客户端在本机配置和启动。模型通过 AG-UI 接收工具定义，调用时等待桌面端确认并回传结果。旧的 STDIO 配置不会下发或执行
+- 启用分组插件时，通过公共授权或共享组开放服务。未启用分组插件时，启用的内置 MCP 对所有登录用户开放。员工可直接使用，配置 OAuth 的服务需要本人连接
+- 管理端单独保存新增或变更的内置 HTTPS 地址后会尝试发现 OAuth 服务，含查询参数、自定义请求头或已配置内网映射时跳过。发现只读取公开元数据。启用个人授权前请配置 `AI_BUDDY_MCP_OAUTH_REDIRECT_URI`，超级管理员确认注册端点后由后端注册客户端，无法自动注册时可手动配置
+- 工具策略支持允许、每次确认和停用。按原始工具名设置，未指定的工具跟随默认策略。聊天默认确认写操作和未明确声明只读的调用，应用写操作需要一次性审批。管理员可查看当日调用次数、失败次数和平均耗时
+
+### MCP 测试数据
+
+默认启用三项公开查询。服务商会收到查询参数，请只使用公开关键词、城市、日期和币种等必要信息。导入时，专家只关联当时已启用的服务
+
+| 服务 | 员工使用场景 | 接入方式 |
+| --- | --- | --- |
+| [公开资料查询](https://exa.ai/mcp) | 查办事材料、场馆开放时间、公开报价 | 已启用，仅开放搜索 |
+| [航班比价](https://www.kiwi.com/stories/kiwi-mcp-connector/) | 比较起降时间、中转次数和票价 | 已启用，仅开放航班查询 |
+| [汇率换算](https://frankfurter.dev/mcp/) | 按消费日期估算境外差旅费用 | 已启用，使用参考汇率 |
+| [天气预报](https://mcp.meteosource.com/) | 查看出差目的地天气和空气质量 | 管理员配置 Meteosource 的 `X-API-Key` 请求头后启用 |
+| [飞书云文档](https://open.feishu.cn/document/mcp_open_tools/end-user-use-remote-mcp-server) | 找制度、整理会议记录 | 配置 OAuth 并启用后由员工连接个人账号 |
+| [Todoist 待办](https://www.todoist.com/help/todoist/todoist-and-ai/connect-todoist-to-an-ai-assistant-xMSzFfHng) | 跟进会议行动项和截止日期 | 配置 OAuth 并启用后由员工连接个人账号 |
 
 ## 卸载说明
 
