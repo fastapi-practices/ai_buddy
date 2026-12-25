@@ -62,8 +62,7 @@ class AIBuddyMcpOauthService:
                 raise errors.RequestError(msg='AI_BUDDY_MCP_OAUTH_REDIRECT_URI 必须是 HTTPS 回调地址')
         return value
 
-    @staticmethod
-    async def get(*, db: AsyncSession, user_id: int, mcp_id: int) -> GetAIBuddyMcpOauthDetail:
+    async def get(self, *, db: AsyncSession, user_id: int, mcp_id: int) -> GetAIBuddyMcpOauthDetail:
         """
         读取平台是否已配置及当前用户的连接状态
 
@@ -86,6 +85,9 @@ class AIBuddyMcpOauthService:
             and row.server_url == mcp.url
             and row.config_generation == config.generation
         )
+        if connected and row.expires_time and row.expires_time <= timezone.now() + timedelta(seconds=30):
+            tokens = json.loads(self._credential_cipher().decrypt(row.tokens_ciphertext.encode()))
+            connected = bool(tokens.get('refresh_token'))
         return GetAIBuddyMcpOauthDetail(
             configured=configured, connected=connected, expires_time=row.expires_time if connected else None
         )
@@ -108,12 +110,12 @@ class AIBuddyMcpOauthService:
         if mcp.user_id != 0:
             raise errors.RequestError(msg='后台 OAuth 配置仅支持内置 MCP')
         row = await ai_buddy_mcp_oauth_config_dao.get(db, mcp_id)
-        if row is None:
+        if row is None or row.server_url != mcp.url:
             return GetAIBuddyMcpOauthConfigDetail(configured=False, redirect_uri=self.redirect_uri())
         config = json.loads(self._credential_cipher().decrypt(row.config_ciphertext.encode()))
         return GetAIBuddyMcpOauthConfigDetail(
             configured=True,
-            enabled=bool(row.enabled and row.server_url == mcp.url and mcp.type != 0),
+            enabled=bool(row.enabled and mcp.type != 0),
             redirect_uri=self.redirect_uri(),
             authorization_url=config['authorization_url'],
             token_url=config['token_url'],
@@ -151,9 +153,10 @@ class AIBuddyMcpOauthService:
             raise errors.RequestError(msg='OAuth 仅支持 HTTPS 远程 MCP')
         row = await ai_buddy_mcp_oauth_config_dao.get(db, mcp_id)
         config = obj.model_dump(exclude={'enabled'})
-        if obj.client_secret is None and row is not None:
+        if obj.client_secret is None and row is not None and row.server_url == mcp.url:
             old = json.loads(self._credential_cipher().decrypt(row.config_ciphertext.encode()))
-            config['client_secret'] = old.get('client_secret')
+            if old.get('client_id') == obj.client_id and old.get('token_url') == obj.token_url:
+                config['client_secret'] = old.get('client_secret')
         if config['token_endpoint_auth_method'] != 'none' and not config.get('client_secret'):
             raise errors.RequestError(msg='当前认证方式需要客户端密钥')
         ciphertext = self._credential_cipher().encrypt(json.dumps(config).encode()).decode()
@@ -392,7 +395,7 @@ class AIBuddyMcpOauthService:
             or not row.tokens_ciphertext
             or row.config_generation != config_row.generation
         ):
-            raise errors.RequestError(msg=f'请重新连接 MCP OAuth: {mcp.name}')
+            raise errors.RequestError(msg=f'请先用个人账号授权连接 MCP「{mcp.name}」')
         tokens = json.loads(self._credential_cipher().decrypt(row.tokens_ciphertext.encode()))
         if row.expires_time is not None and row.expires_time <= timezone.now() + timedelta(seconds=30):
             tokens = await self._refresh_tokens(mcp=mcp, row=row)

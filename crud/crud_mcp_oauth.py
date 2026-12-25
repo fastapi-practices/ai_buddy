@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import and_, select, update
@@ -45,9 +46,13 @@ class CRUDAIBuddyMcpOauth(CRUDPlus[AIBuddyMcpOauth]):
                 self.model,
                 and_(self.model.mcp_id == config.mcp_id, self.model.user_id == user_id, self.model.deleted == 0),
             )
-            .where(config.mcp_id.in_(mcp_ids), config.deleted == 0, config.enabled.is_(True))
+            .where(config.deleted == 0, config.enabled.is_(True))
         )
-        return {item.mcp_id: (item, connection) for item, connection in await db.execute(stmt)}
+        result = {}
+        for batch in batched(dict.fromkeys(mcp_ids), 200):
+            rows = await db.execute(stmt.where(config.mcp_id.in_(batch)))
+            result.update({item.mcp_id: (item, connection) for item, connection in rows})
+        return result
 
     async def create(self, db: AsyncSession, obj: AIBuddyMcpOauth) -> None:
         """

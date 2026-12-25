@@ -13,8 +13,10 @@ from backend.plugin.ai_buddy.schema.mcp_oauth import (
     GetAIBuddyMcpOauthAuthorizeDetail,
     GetAIBuddyMcpOauthConfigDetail,
     GetAIBuddyMcpOauthDetail,
+    GetAIBuddyMcpOauthDiscoveryDetail,
     UpdateAIBuddyMcpOauthParam,
 )
+from backend.plugin.ai_buddy.service.mcp_oauth_discovery_service import ai_buddy_mcp_oauth_discovery_service
 from backend.plugin.ai_buddy.service.mcp_oauth_service import ai_buddy_mcp_oauth_service
 
 router = APIRouter()
@@ -80,4 +82,35 @@ async def disconnect_ai_buddy_mcp_oauth(
     request: Request, db: CurrentSessionTransaction, pk: Annotated[int, Path(description='MCP ID')]
 ) -> ResponseModel:
     await ai_buddy_mcp_oauth_service.disconnect(db=db, user_id=request.user.id, mcp_id=pk)
+    return response_base.success()
+
+
+@router.post(
+    '/{pk}/oauth/discover',
+    summary='发现 MCP 授权服务',
+    dependencies=[Depends(RequestPermission('ai:mcp:edit')), DependsRBAC],
+)
+async def discover_ai_buddy_mcp_oauth(
+    request: Request, db: CurrentSession, pk: Annotated[int, Path(description='MCP ID')]
+) -> ResponseSchemaModel[GetAIBuddyMcpOauthDiscoveryDetail | None]:
+    data = await ai_buddy_mcp_oauth_discovery_service.discover(
+        db=db, user_id=request.user.id, mcp_id=pk, is_superuser=request.user.is_superuser
+    )
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/{pk}/oauth/register',
+    summary='动态注册 MCP OAuth 客户端',
+    dependencies=[Depends(RequestPermission('ai:mcp:edit')), DependsRBAC],
+)
+async def register_ai_buddy_mcp_oauth(
+    request: Request,
+    db: CurrentSessionTransaction,
+    pk: Annotated[int, Path(description='MCP ID')],
+    obj: GetAIBuddyMcpOauthDiscoveryDetail,
+) -> ResponseModel:
+    await ai_buddy_mcp_oauth_discovery_service.register(
+        db=db, user_id=request.user.id, mcp_id=pk, is_superuser=request.user.is_superuser, confirmed=obj
+    )
     return response_base.success()

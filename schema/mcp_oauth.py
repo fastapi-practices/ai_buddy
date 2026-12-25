@@ -74,3 +74,14 @@ class GetAIBuddyMcpOauthAuthorizeDetail(SchemaBase):
 
     authorization_url: str = Field(description='本次授权链接')
     expires_seconds: int = Field(description='本次授权有效秒数')
+
+
+class GetAIBuddyMcpOauthDiscoveryDetail(SchemaBase):
+    """管理员确认的授权端点，不包含任何客户端密钥"""
+
+    issuer: str
+    authorization_url: str
+    token_url: str
+    registration_url: str | None
+    scopes: list[str]
+    auth_method: Literal['none', 'client_secret_post', 'client_secret_basic']
