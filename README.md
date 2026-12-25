@@ -2,6 +2,8 @@
 
 提供对话、工作与生图能力，支持 MCP、知识库、技能和 IM 通道，由后端运行 AI 服务，管理后台维护全站资源，客户端承载用户操作
 
+[查看系统架构图](架构.svg)
+
 本插件与基础 `ai` 插件互斥，不要同时安装
 
 可选的配套插件：`ai_buddy_group`（资源分组与可见性）和 `ai_buddy_billing`（价格、用量、余额和预算）。两者都通过 `depends_on` 依赖本插件，按需安装即可，不安装或停用不影响本插件独立运行
@@ -230,7 +232,7 @@ AI_BUDDY_MCP_OAUTH_REDIRECT_URI: str
 1. 安装并启用参数配置、S3 和 AI Buddy 插件，完成数据库初始化
 2. 如需测试数据，先启动后端，等待内置技能同步完成，再运行[测试数据导入脚本](scripts/import_test_data.py)
 3. 安装配套前端插件，在后台配置默认 S3 存储、供应商和默认模型，在客户端选择模型和助手发起对话
-4. 云端工作模式使用自部署的 OpenSandbox 和 Kata。上线前替换示例密钥，按[沙箱部署说明](架构.md#35-工作模式沙箱)验证运行时和出网限制。桌面端可在通用设置中启用本地沙箱
+4. 云端工作模式使用自部署的 OpenSandbox 和 Kata。上线前替换示例密钥，确认工作容器使用 `kata` 运行时且无法访问外网。桌面端可在通用设置中启用本地沙箱
 5. 按需开启 `AI_BUDDY_AGENT_DURABILITY_ENABLED` 保存步骤快照，同时启用 `AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED` 后可自动续跑符合条件的中断任务
 
 在 AI Buddy 插件根目录执行以下任一命令，`uv run` 会自动准备脚本依赖。脚本按 `--database-url`、`TEST_DATABASE_URL`、后端开发环境（`ENVIRONMENT=dev`）数据库配置的顺序选择连接，请先确认目标是测试库
