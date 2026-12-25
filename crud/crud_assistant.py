@@ -23,9 +23,9 @@ def _assistant_sort_spec(sort_type: AIBuddyAssistantSortType) -> tuple[list[str]
         case AIBuddyAssistantSortType.hottest:
             return ['usage_count', 'id'], ['desc', 'desc']
         case AIBuddyAssistantSortType.newest:
-            return ['id'], ['desc']
+            return ['created_time', 'id'], ['desc', 'desc']
         case _:
-            return ['sort', 'id'], ['desc', 'desc']
+            return ['sort', 'id'], ['asc', 'asc']
 
 
 class CRUDAIBuddyAssistant(CRUDPlus[AIBuddyAssistant]):
@@ -71,7 +71,7 @@ class CRUDAIBuddyAssistant(CRUDPlus[AIBuddyAssistant]):
         user_id: int | None,
         name: str | None,
         category: AIBuddyAssistantCategory | None,
-        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.newest,
+        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.comprehensive,
     ) -> Select:
         """
         获取助手列表查询表达式
@@ -96,7 +96,7 @@ class CRUDAIBuddyAssistant(CRUDPlus[AIBuddyAssistant]):
         self,
         db: AsyncSession,
         user_id: int,
-        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.newest,
+        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.comprehensive,
     ) -> Sequence[AIBuddyAssistant]:
         """
         获取当前用户可用的所有助手

@@ -40,7 +40,7 @@ class CRUDAIBuddyProject(CRUDPlus[AIBuddyProject]):
         :param user_id: 用户 ID
         :return:
         """
-        return await self.select_models_order(db, 'sort', 'asc', user_id=user_id, deleted=0)
+        return await self.select_models_order(db, ['sort', 'id'], ['asc', 'desc'], user_id=user_id, deleted=0)
 
     async def create(self, db: AsyncSession, user_id: int, obj: CreateAIBuddyProjectParam) -> None:
         """

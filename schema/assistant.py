@@ -10,20 +10,16 @@ class AIBuddyAssistantSortQueryParam(SchemaBase):
     """AI 助手排序查询参数"""
 
     sort_type: AIBuddyAssistantSortType = Field(
-        AIBuddyAssistantSortType.newest,
-        description='排序方式',
+        AIBuddyAssistantSortType.comprehensive,
+        description='综合按排序值升序，最热按使用次数降序，最新按创建时间降序',
     )
 
 
-class AIBuddyAssistantQueryParam(SchemaBase):
+class AIBuddyAssistantQueryParam(AIBuddyAssistantSortQueryParam):
     """AI 助手查询参数"""
 
     name: str | None = Field(None, description='助手名称')
     category: AIBuddyAssistantCategory | None = Field(None, description='助手分类编码')
-    sort_type: AIBuddyAssistantSortType = Field(
-        AIBuddyAssistantSortType.newest,
-        description='排序方式',
-    )
 
 
 class AIBuddyAssistantSchemaBase(SchemaBase):

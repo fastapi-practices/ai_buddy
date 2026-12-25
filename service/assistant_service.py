@@ -21,7 +21,7 @@ class AIBuddyAssistantService:
         *,
         db: AsyncSession,
         user_id: int,
-        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.newest,
+        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.comprehensive,
     ) -> Sequence[AIBuddyAssistant]:
         """
         获取当前用户可用的所有助手
@@ -59,7 +59,7 @@ class AIBuddyAssistantService:
         user_id: int,
         name: str | None,
         category: AIBuddyAssistantCategory | None,
-        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.newest,
+        sort_type: AIBuddyAssistantSortType = AIBuddyAssistantSortType.comprehensive,
         is_superuser: bool = False,
     ) -> dict[str, Any]:
         """

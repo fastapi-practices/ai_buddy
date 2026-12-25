@@ -62,7 +62,7 @@ class CRUDAIBuddyExpert(CRUDPlus[AIBuddyExpert]):
             filters['user_id__in'] = visible_owner_ids(user_id)
         if name is not None:
             filters['name__ilike'] = f'%{name}%'
-        return await self.select_order(['sort', 'id'], ['desc', 'desc'], **filters)
+        return await self.select_order(['sort', 'id'], ['asc', 'desc'], **filters)
 
     async def get_all(self, db: AsyncSession, user_id: int) -> Sequence[AIBuddyExpert]:
         """
@@ -75,7 +75,7 @@ class CRUDAIBuddyExpert(CRUDPlus[AIBuddyExpert]):
         return await self.select_models_order(
             db,
             ['sort', 'id'],
-            ['desc', 'desc'],
+            ['asc', 'desc'],
             user_id__in=[SYSTEM_OWNER_USER_ID, user_id],
             deleted=0,
         )

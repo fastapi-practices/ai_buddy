@@ -51,7 +51,7 @@ class CRUDAIBuddyQuickPhrase(CRUDPlus[AIBuddyQuickPhrase]):
             filters['user_id__in'] = visible_owner_ids(user_id)
         if content is not None:
             filters['content__ilike'] = f'%{content}%'
-        return await self.select_order(['sort', 'id'], ['desc', 'desc'], **filters)
+        return await self.select_order(['sort', 'id'], ['asc', 'desc'], **filters)
 
     async def get_all(self, db: AsyncSession, user_id: int) -> Sequence[AIBuddyQuickPhrase]:
         """
@@ -64,7 +64,7 @@ class CRUDAIBuddyQuickPhrase(CRUDPlus[AIBuddyQuickPhrase]):
         return await self.select_models_order(
             db,
             ['sort', 'id'],
-            ['desc', 'desc'],
+            ['asc', 'desc'],
             user_id__in=visible_owner_ids(user_id),
             deleted=0,
         )
