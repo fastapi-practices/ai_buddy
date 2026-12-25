@@ -2,7 +2,7 @@ import asyncio
 import socket
 
 from collections.abc import Iterable
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from typing import Any
 from urllib.parse import urlparse
 
@@ -10,8 +10,35 @@ import httpcore2
 import httpx2
 
 from backend.common.exception import errors
+from backend.core.conf import settings
 
 _BLOCKED_HOSTS = frozenset({'localhost', 'metadata.google.internal'})
+_INTERNAL_NETWORKS = tuple(ip_network(cidr) for cidr in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'))
+
+
+def mcp_internal_address(url: str) -> str | None:
+    """仅对部署方逐条配置的内置 MCP 地址启用固定内网 IP"""
+    address = settings.AI_BUDDY_MCP_INTERNAL_ENDPOINTS.get(url)
+    if not address:
+        return None
+    parsed = urlparse(url)
+    try:
+        target = ip_address(address)
+    except ValueError as exc:
+        raise errors.RequestError(msg='MCP 内网映射必须指定 IP 地址') from exc
+    if (
+        parsed.scheme not in {'https', 'http'}
+        or not parsed.hostname
+        or parsed.hostname in _BLOCKED_HOSTS
+        or parsed.username
+        or parsed.password
+        or parsed.fragment
+        or parsed.query
+        or '%' in address
+        or not any(target in network for network in _INTERNAL_NETWORKS)
+    ):
+        raise errors.RequestError(msg='内置 MCP 必须映射到受信任的私有地址')
+    return str(target)
 
 
 def validate_public_http_url(url: str) -> None:
@@ -40,6 +67,11 @@ def validate_public_http_url(url: str) -> None:
 class _PublicNetworkBackend(httpcore2.AnyIOBackend):
     """TCP 只连接本次检查过的数字地址，避免 DNS 检查与连接之间重绑定"""
 
+    def __init__(self, pinned_ip: str | None = None) -> None:
+        """内网 MCP 使用经过白名单校验的固定地址"""
+        super().__init__()
+        self.pinned_ip = pinned_ip
+
     async def connect_tcp(
         self,
         host: str,
@@ -60,13 +92,16 @@ class _PublicNetworkBackend(httpcore2.AnyIOBackend):
         """
         try:
             async with asyncio.timeout(timeout):
-                records = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-                addresses = list(dict.fromkeys(record[4][0] for record in records))
+                if self.pinned_ip:
+                    addresses = [self.pinned_ip]
+                else:
+                    records = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                    addresses = list(dict.fromkeys(record[4][0] for record in records))
                 if not addresses:
                     raise httpcore2.ConnectError('MCP 端点未解析到可用地址')
                 for address in addresses:
                     parsed = ip_address(address)
-                    if not parsed.is_global or parsed.is_multicast:
+                    if not self.pinned_ip and (not parsed.is_global or parsed.is_multicast):
                         raise errors.RequestError(msg='出站地址解析到了非公网地址')
                 last_error: Exception | None = None
                 for address in addresses:
@@ -96,13 +131,15 @@ class _PublicNetworkBackend(httpcore2.AnyIOBackend):
 class _PublicHTTPTransport(httpx2.AsyncHTTPTransport):
     """保留原始 Host 和 TLS 主机名，仅替换底层 TCP 地址解析"""
 
-    def __init__(self) -> None:
-        """初始化仅允许公网地址解析的 HTTP 客户端"""
+    def __init__(self, mcp_endpoint: str | None = None) -> None:
+        """内网连接限定同源并固定 IP，其他服务继续校验公网地址"""
         super().__init__(trust_env=False)
+        self.endpoint = httpx2.URL(mcp_endpoint) if mcp_endpoint else None
+        self.pinned_ip = mcp_internal_address(mcp_endpoint) if mcp_endpoint else None
         # HTTPX 未暴露 network_backend 参数，复用其协议适配并注入受限连接池
         self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=httpx2.create_ssl_context(trust_env=False),
-            network_backend=_PublicNetworkBackend(),
+            network_backend=_PublicNetworkBackend(self.pinned_ip),
         )
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
@@ -112,7 +149,12 @@ class _PublicHTTPTransport(httpx2.AsyncHTTPTransport):
         :param request: HTTP 请求
         :return:
         """
-        validate_public_http_url(str(request.url))
+        if self.endpoint:
+            url = request.url
+            if (url.scheme, url.host, url.port) != (self.endpoint.scheme, self.endpoint.host, self.endpoint.port):
+                raise errors.RequestError(msg='MCP 连接不允许跨源请求')
+        if not self.pinned_ip:
+            validate_public_http_url(str(request.url))
         return await super().handle_async_request(request)
 
 
@@ -120,6 +162,8 @@ def create_public_http_client(
     headers: dict[str, str] | None = None,
     timeout: httpx2.Timeout | None = None,
     auth: httpx2.Auth | None = None,
+    *,
+    mcp_endpoint: str | None = None,
     **kwargs: Any,
 ) -> httpx2.AsyncClient:
     """
@@ -128,6 +172,7 @@ def create_public_http_client(
     :param headers: 请求头
     :param timeout: 超时时间
     :param auth: 认证信息
+    :param mcp_endpoint: 仅内置服务传入已保存的端点
     :param kwargs: 额外关键字参数
     :return:
     """
@@ -135,7 +180,7 @@ def create_public_http_client(
         headers=headers,
         timeout=timeout or httpx2.Timeout(30, read=300),
         auth=auth,
-        follow_redirects=bool(kwargs.get('follow_redirects', True)),
+        follow_redirects=not mcp_endpoint and bool(kwargs.get('follow_redirects', True)),
         trust_env=False,
-        transport=_PublicHTTPTransport(),
+        transport=_PublicHTTPTransport(mcp_endpoint),
     )

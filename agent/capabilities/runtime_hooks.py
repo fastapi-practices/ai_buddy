@@ -31,14 +31,19 @@ def resolve_work_tool_policy(
 
     :param tool_def: 工具定义
     :param policies: 本轮工具策略
-    :param mcp_approve_writes: MCP 默认询问
+    :param mcp_approve_writes: MCP 非只读工具调用前确认
     :return:
     """
-    needs_confirm = (
-        tool_def.name in RESOURCE_WRITE_TOOLS
-        or tool_def.name in SANDBOX_CONFIRM_TOOLS
-        or (mcp_approve_writes and is_mcp_tool(tool_def))
-    )
+    if is_mcp_tool(tool_def):
+        metadata = tool_def.metadata or {}
+        annotations = metadata.get('annotations') or {}
+        read_only = annotations.get('readOnlyHint') is True and annotations.get('destructiveHint') is not True
+        minimum = AIBuddyToolPolicy(metadata.get('ai_buddy_mcp_policy', 'allow'))
+        policy = resolve_tool_policy(tool_name=tool_def.name, policies=policies)
+        if mcp_approve_writes and not read_only and minimum == AIBuddyToolPolicy.allow:
+            minimum = AIBuddyToolPolicy.ask
+        return max(minimum, policy, key=lambda item: item.priority)
+    needs_confirm = tool_def.name in RESOURCE_WRITE_TOOLS or tool_def.name in SANDBOX_CONFIRM_TOOLS
     default = AIBuddyToolPolicy.ask if needs_confirm else AIBuddyToolPolicy.allow
     return resolve_tool_policy(tool_name=tool_def.name, policies=policies, default=default)
 
@@ -53,7 +58,7 @@ def build_tool_policy_hooks(
     构建主代理和子代理共用的工具执行策略
 
     :param policies: 本轮工具策略
-    :param mcp_approve_writes: MCP 默认询问
+    :param mcp_approve_writes: MCP 非只读工具调用前确认
     :param allow_ask: 是否支持挂起后恢复，子代理不支持时拒绝 ask
     :return:
     """

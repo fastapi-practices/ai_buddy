@@ -9,14 +9,15 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from mcp.types import Tool
-from pydantic_ai.mcp import MCPToolset
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.redis import redis_client
-from backend.plugin.ai_buddy.agent.mcp import build_mcp_toolset
+from backend.plugin.ai_buddy.agent.mcp import BuddyMCPToolset, build_mcp_toolset
+from backend.plugin.ai_buddy.agent.tool_policy import resolve_tool_policy
 from backend.plugin.ai_buddy.crud.crud_message import ai_buddy_message_dao
+from backend.plugin.ai_buddy.enums import AIBuddyToolPolicy
 from backend.plugin.ai_buddy.model.mcp import AIBuddyMcp
 from backend.plugin.ai_buddy.schema.mcp_app import (
     AIBuddyMcpAppScope,
@@ -42,7 +43,7 @@ class AIBuddyMcpAppService:
     @asynccontextmanager
     async def session(
         self, *, db: AsyncSession, conversation_id: str, user_id: int, is_superuser: bool, scope: AIBuddyMcpAppScope
-    ) -> AsyncGenerator[tuple[AIBuddyMcp, MCPToolset, list[Tool]], None]:
+    ) -> AsyncGenerator[tuple[AIBuddyMcp, BuddyMCPToolset, list[Tool]], None]:
         """
         校验会话与工具权限并管理 MCP 客户端连接
 
@@ -73,6 +74,14 @@ class AIBuddyMcpAppService:
             headers = await ai_buddy_mcp_oauth_service.headers_for_servers(db=db, mcps=servers, user_id=user_id)
             async with build_mcp_toolset(mcp=server, headers=headers[server.id]) as session:
                 tools = await session.list_tools()
+                policies = context.get('tool_policies')
+                if isinstance(policies, dict) and policies:
+                    prefix = (server.tool_prefix or '').rstrip('_') or f'mcp_{server.id}'
+                    for tool in tools:
+                        policy = resolve_tool_policy(tool_name=f'{prefix}_{tool.name}', policies=policies)
+                        if policy != AIBuddyToolPolicy.allow:
+                            session.policies[tool.name] = policy.value
+                    tools = [tool for tool in tools if session.policy(tool.name) != 'deny']
                 self._validate_app_tool(tools=tools, scope=scope)
                 yield server, session, tools
 
@@ -136,10 +145,12 @@ class AIBuddyMcpAppService:
         """
         async with self.session(
             db=db, conversation_id=conversation_id, user_id=user_id, is_superuser=is_superuser, scope=obj
-        ) as (_, _, tools):
+        ) as (_, session, tools):
             target = self._validate_app_tool(tools=tools, scope=obj, name=obj.name)
             return GetAIBuddyMcpAppToolInfoDetail(
-                name=target.name, title=target.title or target.name, read_only=self._read_only_tool(tool=target)
+                name=target.name,
+                title=target.title or target.name,
+                read_only=self._read_only_tool(tool=target, policy=session.policy(target.name)),
             )
 
     async def approve_tool(
@@ -163,9 +174,9 @@ class AIBuddyMcpAppService:
         """
         async with self.session(
             db=db, conversation_id=conversation_id, user_id=user_id, is_superuser=is_superuser, scope=obj
-        ) as (_, _, tools):
+        ) as (_, session, tools):
             target = self._validate_app_tool(tools=tools, scope=obj, name=obj.name)
-            if self._read_only_tool(tool=target):
+            if self._read_only_tool(tool=target, policy=session.policy(target.name)):
                 raise errors.RequestError(msg='只读 MCP 应用工具无需审批')
             token = secrets.token_urlsafe(32)
             fingerprint = self._approval_fingerprint(
@@ -202,7 +213,7 @@ class AIBuddyMcpAppService:
             db=db, conversation_id=conversation_id, user_id=user_id, is_superuser=is_superuser, scope=obj
         ) as (_, session, tools):
             target = self._validate_app_tool(tools=tools, scope=obj, name=obj.name)
-            if not self._read_only_tool(tool=target):
+            if not self._read_only_tool(tool=target, policy=session.policy(target.name)):
                 await self._consume_approval(
                     token=obj.approval_token,
                     conversation_id=conversation_id,
@@ -300,16 +311,17 @@ class AIBuddyMcpAppService:
         return target
 
     @staticmethod
-    def _read_only_tool(*, tool: Tool) -> bool:
+    def _read_only_tool(*, tool: Tool, policy: str) -> bool:
         """
         读取 MCP 工具的只读声明
 
         :param tool: MCP 工具声明
+        :param policy: 服务端工具策略
         :return:
         """
         if not tool.annotations:
             return False
-        return bool(tool.annotations.read_only_hint)
+        return policy != 'ask' and tool.annotations.read_only_hint is True and not tool.annotations.destructive_hint
 
 
 ai_buddy_mcp_app_service = AIBuddyMcpAppService()

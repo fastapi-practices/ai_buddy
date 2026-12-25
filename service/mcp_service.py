@@ -17,9 +17,11 @@ from backend.plugin.ai_buddy.schema.mcp import (
     CreateAIBuddyMcpParam,
     ImportAIBuddyMcpResult,
     UpdateAIBuddyMcpParam,
+    UpdateAIBuddyMcpToolsParam,
 )
-from backend.plugin.ai_buddy.security.ssrf import validate_public_http_url
+from backend.plugin.ai_buddy.security.ssrf import mcp_internal_address, validate_public_http_url
 from backend.plugin.ai_buddy.utils.mcp_import import parse_mcp_servers_json
+from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
 from backend.plugin.ai_buddy.utils.sensitive_data import restore_masked_sensitive_data
 
 
@@ -27,58 +29,44 @@ class AIBuddyMcpService:
     """AI MCP 服务类"""
 
     def _normalize_transport_fields[T: (CreateAIBuddyMcpParam, UpdateAIBuddyMcpParam)](
-        self, *, obj: T, is_superuser: bool
+        self, *, obj: T, is_superuser: bool, owner_id: int
     ) -> T:
         """
         规范化 MCP 传输相关字段
 
         :param obj: 创建或更新 MCP 参数
+        :param owner_id: 资源所有者 ID
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        self._validate_transport_permission(type=obj.type, is_superuser=is_superuser)
         if obj.tool_prefix and not re.fullmatch(r'[A-Za-z0-9_-]+', obj.tool_prefix):
             raise errors.RequestError(msg='MCP 工具名称前缀仅支持字母、数字、下划线和连字符')
-        command = (obj.command or '').strip()
         url = str(obj.url).strip() if obj.url else None
 
-        if obj.type == AIBuddyMcpType.stdio:
-            if not command:
-                raise errors.RequestError(msg='stdio 类型 MCP 必须填写启动命令')
-            return obj.model_copy(update={'command': command, 'url': None, 'headers': None})
         if obj.type in (AIBuddyMcpType.sse, AIBuddyMcpType.streamable_http):
             if not url:
                 raise errors.RequestError(msg='sse/streamable_http 类型 MCP 必须填写 URL')
-            validate_public_http_url(url)
-            return obj.model_copy(update={'command': None, 'args': None, 'env': None, 'url': url})
+            if obj.url.username or obj.url.password or obj.url.fragment:
+                raise errors.RequestError(msg='请移除 URL 中的账号、密码和片段，凭据请使用请求头')
+            if mcp_internal_address(url):
+                if not is_superuser or owner_id != SYSTEM_OWNER_USER_ID:
+                    raise errors.ForbiddenError(msg='仅超级管理员可以配置内网内置 MCP')
+            else:
+                validate_public_http_url(url)
+            return obj.model_copy(update={'url': url})
         raise errors.RequestError(msg='不支持的 MCP 类型')
 
     @staticmethod
-    def _validate_transport_permission(*, type: AIBuddyMcpType, is_superuser: bool) -> None:
-        """
-        校验 MCP 传输类型的执行权限
-
-        :param type: MCP 类型
-        :param is_superuser: 是否为超级管理员
-        :return:
-        """
-        if type == AIBuddyMcpType.stdio and not is_superuser:
-            raise errors.AuthorizationError(msg='仅超级管理员可以使用 stdio MCP')
-
-    @staticmethod
-    async def get_all(*, db: AsyncSession, user_id: int, is_superuser: bool = False) -> Sequence[AIBuddyMcp]:
+    async def get_all(*, db: AsyncSession, user_id: int, is_superuser: bool | None = None) -> Sequence[AIBuddyMcp]:
         """
         获取所有 MCP
 
         :param db: 数据库会话
         :param user_id: 用户 ID
-        :param is_superuser: 是否为超级管理员，普通用户不返回 stdio
+        :param is_superuser: 是否为超级管理员
         :return:
         """
-        mcps = await ai_buddy_mcp_dao.get_all(db, user_id)
-        if is_superuser:
-            return mcps
-        return [item for item in mcps if item.type != AIBuddyMcpType.stdio]
+        return await ai_buddy_mcp_dao.get_all(db, user_id)
 
     async def get(self, *, db: AsyncSession, pk: int, user_id: int, is_superuser: bool = False) -> AIBuddyMcp:
         """
@@ -90,10 +78,11 @@ class AIBuddyMcpService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        mcp = await ai_buddy_mcp_dao.get(db, pk, None if is_superuser else user_id)
+        if not is_superuser:
+            return (await self.get_by_ids(db=db, mcp_ids=[pk], user_id=user_id, is_superuser=False))[0]
+        mcp = await ai_buddy_mcp_dao.get(db, pk)
         if not mcp:
             raise errors.NotFoundError(msg='MCP 不存在')
-        self._validate_transport_permission(type=AIBuddyMcpType(mcp.type), is_superuser=is_superuser)
         return mcp
 
     async def get_by_ids(
@@ -119,8 +108,6 @@ class AIBuddyMcpService:
         mcps = await ai_buddy_mcp_dao.get_by_ids(db, unique_ids, user_id)
         if len(mcps) != len(unique_ids):
             raise errors.NotFoundError(msg='MCP 不存在')
-        for mcp in mcps:
-            self._validate_transport_permission(type=AIBuddyMcpType(mcp.type), is_superuser=is_superuser)
         return mcps
 
     @staticmethod
@@ -156,7 +143,7 @@ class AIBuddyMcpService:
         obj: CreateAIBuddyMcpParam,
         user_id: int,
         is_superuser: bool,
-    ) -> None:
+    ) -> AIBuddyMcp:
         """
         创建 MCP
 
@@ -166,11 +153,13 @@ class AIBuddyMcpService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        obj = self._normalize_transport_fields(obj=obj, is_superuser=is_superuser)
+        obj = self._normalize_transport_fields(obj=obj, is_superuser=is_superuser, owner_id=user_id)
+        if user_id != SYSTEM_OWNER_USER_ID:
+            obj.enabled = True
         mcp = await ai_buddy_mcp_dao.get_by_name(db, name=obj.name, user_id=user_id)
         if mcp:
             raise errors.ConflictError(msg='MCP 已存在')
-        await ai_buddy_mcp_dao.create_many(db, [obj], user_id)
+        return await ai_buddy_mcp_dao.create(db, obj, user_id)
 
     async def import_json(
         self,
@@ -189,7 +178,7 @@ class AIBuddyMcpService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        items = parse_mcp_servers_json(raw, allow_stdio=is_superuser)
+        items = parse_mcp_servers_json(raw)
         existing = await ai_buddy_mcp_dao.get_existing_names(db, user_id, {obj.name for obj in items})
         pending = []
         skipped = []
@@ -197,7 +186,7 @@ class AIBuddyMcpService:
             if obj.name in existing:
                 skipped.append(obj.name)
                 continue
-            pending.append(self._normalize_transport_fields(obj=obj, is_superuser=is_superuser))
+            pending.append(self._normalize_transport_fields(obj=obj, is_superuser=is_superuser, owner_id=user_id))
             existing.add(obj.name)
         await ai_buddy_mcp_dao.create_many(db, pending, user_id)
         return ImportAIBuddyMcpResult(created=len(pending), skipped=skipped)
@@ -222,19 +211,25 @@ class AIBuddyMcpService:
         source = await self.get(db=db, pk=pk, user_id=user_id)
         if source.user_id == user_id:
             raise errors.RequestError(msg='不能复制自己的 MCP')
+        if source.tool_policies or (
+            source.url and (mcp_internal_address(source.url) or '?' in source.url or '@' in source.url)
+        ):
+            raise errors.ForbiddenError(msg='此内置 MCP 仅允许直接使用')
+        config = await ai_buddy_mcp_oauth_config_dao.get(db, pk)
+        if config and config.enabled:
+            raise errors.RequestError(msg='请使用个人账号授权连接此 MCP')
         if await ai_buddy_mcp_dao.get_by_name(db, name=source.name, user_id=user_id):
             raise errors.ConflictError(msg='已有同名 MCP，请编辑自己的副本')
         await self.create(
             db=db,
             obj=CreateAIBuddyMcpParam(
                 name=source.name,
-                command=source.command,
                 type=AIBuddyMcpType(source.type),
                 description=source.description,
+                category=source.category,
+                icon=source.icon,
                 url=source.url,
                 headers=dict.fromkeys(source.headers, '') if source.headers else None,
-                args=source.args,
-                env=dict.fromkeys(source.env, '') if source.env else None,
                 timeout=source.timeout,
                 read_timeout=source.read_timeout,
                 tool_prefix=source.tool_prefix,
@@ -252,6 +247,7 @@ class AIBuddyMcpService:
         obj: UpdateAIBuddyMcpParam,
         user_id: int,
         is_superuser: bool,
+        mine: bool = False,
     ) -> int:
         """
         更新 MCP
@@ -261,20 +257,27 @@ class AIBuddyMcpService:
         :param obj: 更新 MCP 参数
         :param user_id: 用户 ID
         :param is_superuser: 是否为超级管理员
+        :param mine: 是否仅允许修改本人资源
         :return:
         """
         mcp = await ai_buddy_mcp_dao.get(db, pk, None if is_superuser else user_id)
-        if not mcp:
+        if not mcp or (mine and mcp.user_id != user_id):
             raise errors.NotFoundError(msg='MCP 不存在')
-        if mcp.user_id == 0 and not is_superuser:
+        if mcp.user_id == SYSTEM_OWNER_USER_ID and not is_superuser:
             raise errors.ForbiddenError(msg='不能修改内置 MCP')
+        if mcp.user_id != SYSTEM_OWNER_USER_ID:
+            obj.enabled = True
+        elif 'enabled' not in obj.model_fields_set:
+            obj.enabled = mcp.enabled
+        for key in ('tool_policies', 'sort', 'category', 'icon'):
+            if key not in obj.model_fields_set:
+                setattr(obj, key, getattr(mcp, key))
         obj = obj.model_copy(
             update={
                 'headers': restore_masked_sensitive_data(obj.headers, mcp.headers),
-                'env': restore_masked_sensitive_data(obj.env, mcp.env),
             }
         )
-        obj = self._normalize_transport_fields(obj=obj, is_superuser=is_superuser)
+        obj = self._normalize_transport_fields(obj=obj, is_superuser=is_superuser, owner_id=mcp.user_id)
         if mcp.name != obj.name and await ai_buddy_mcp_dao.get_by_name(db, name=obj.name, user_id=mcp.user_id):
             raise errors.ConflictError(msg='MCP 已存在')
 
@@ -284,6 +287,14 @@ class AIBuddyMcpService:
             await ai_buddy_mcp_oauth_config_dao.disable(db, pk, secrets.token_hex(16))
             await ai_buddy_mcp_oauth_dao.invalidate(db, pk, secrets.token_hex(16))
         return count
+
+    @staticmethod
+    async def update_tools(*, db: AsyncSession, pk: int, obj: UpdateAIBuddyMcpToolsParam, is_superuser: bool) -> None:
+        """仅超级管理员可以维护内置服务的工具策略"""
+        if not is_superuser:
+            raise errors.ForbiddenError(msg='仅超级管理员可以管理内置 MCP 工具')
+        if not await ai_buddy_mcp_dao.update_tools(db, pk, obj):
+            raise errors.NotFoundError(msg='内置 MCP 不存在')
 
     @staticmethod
     async def delete(*, db: AsyncSession, pk: int, user_id: int, is_superuser: bool = False) -> int:

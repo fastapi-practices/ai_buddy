@@ -11,12 +11,11 @@ _SKIPPED_TYPES = frozenset({'inmemory'})
 
 
 # 在导入入口统一兼容配置形态、传输类型和字段校验
-def parse_mcp_servers_json(raw: str, *, allow_stdio: bool) -> list[CreateAIBuddyMcpParam]:  # ruff: ignore[complex-structure]
+def parse_mcp_servers_json(raw: str) -> list[CreateAIBuddyMcpParam]:  # ruff: ignore[complex-structure]
     """
     解析 Claude Desktop / Cursor 标准 mcpServers JSON
 
     :param raw: JSON 文本
-    :param allow_stdio: 是否允许 stdio
     :return:
     """
     trimmed = (raw or '').strip()
@@ -73,32 +72,17 @@ def parse_mcp_servers_json(raw: str, *, allow_stdio: bool) -> list[CreateAIBuddy
             )
         else:
             raise errors.RequestError(msg=f'{name} 缺少 command 或 url')
-        is_stdio = mcp_type == AIBuddyMcpType.stdio
-        if is_stdio and not allow_stdio:
-            raise errors.AuthorizationError(msg=f'{name} 为 stdio 类型，仅超级管理员可以使用')
-        if is_stdio and not command:
-            raise errors.RequestError(msg=f'{name} 缺少 command')
-        if not is_stdio and not url:
+        if mcp_type == AIBuddyMcpType.stdio or command:
+            raise errors.RequestError(msg=f'{name} 为 STDIO 服务，请在桌面客户端导入')
+        if not url:
             raise errors.RequestError(msg=f'{name} 缺少 url')
-        args = None
-        raw_args = value.get('args')
-        if is_stdio and raw_args:
-            if isinstance(raw_args, list):
-                args = [str(item).strip() for item in raw_args if str(item).strip()] or None
-            elif isinstance(raw_args, str):
-                args = raw_args.strip().split() or None
-            else:
-                raise errors.RequestError(msg=f'{name} 的 args 必须是数组或字符串')
         payloads.append(
             CreateAIBuddyMcpParam(
                 name=name,
                 type=mcp_type,
                 description=_pick_string(value.get('description')),
-                command=command if is_stdio else None,
-                args=args,
-                env=_to_object(value.get('env'), '环境变量', name) if is_stdio else None,
-                url=None if is_stdio else url,
-                headers=None if is_stdio else _to_object(value.get('headers'), '请求头', name),
+                url=url,
+                headers=_to_object(value.get('headers'), '请求头', name),
                 timeout=_to_number(value.get('timeout'), 5),
                 read_timeout=_to_number(value.get('read_timeout') or value.get('readTimeout'), 300),
                 tool_prefix=_pick_string(value.get('tool_prefix') or value.get('toolPrefix')),

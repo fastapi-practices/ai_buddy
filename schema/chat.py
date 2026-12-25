@@ -41,7 +41,7 @@ class AIBuddyChatRuntimeParam(AIBuddyChatSchemaBase):
     """聊天运行时控制参数"""
 
     mcp_ids: list[int] | None = Field(None, description='启用的 MCP ID 列表')
-    mcp_approve_writes: bool = Field(default=False, description='MCP 工具默认询问')
+    mcp_approve_writes: bool = Field(default=True, description='MCP 写入和未声明只读的工具调用前确认')
     memory_enabled: bool | None = Field(default=True, description='是否启用跨会话记忆，空值沿用默认（开启）')
     tool_policies: dict[str, AIBuddyToolPolicy] | None = Field(None, description='本轮工具策略覆盖，allow/ask/deny')
     permission_profile_id: int | None = Field(None, description='服务端工具权限预设 ID')

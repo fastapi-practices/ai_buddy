@@ -18,11 +18,13 @@ def build_turn_context(
     """
     workspace_ref = None
     mcp_ids: list[int] = []
+    tool_policies = None
     agent_mode = None
     thinking = None
     web_search = None
     if isinstance(forwarded_props, AIBuddyChatForwardedPropsParam):
         mcp_ids = list(forwarded_props.mcp_ids or [])
+        tool_policies = forwarded_props.tool_policies
         agent_mode = forwarded_props.agent_mode
         thinking = forwarded_props.thinking
         web_search = forwarded_props.web_search
@@ -40,6 +42,7 @@ def build_turn_context(
         'thinking': thinking,
         'web_search': web_search,
         'mcp_ids': mcp_ids,
+        **({'tool_policies': tool_policies} if mcp_ids and tool_policies else {}),
         'workspace_ref': workspace_ref,
         **(
             {'quote': forwarded_props.quote.model_dump(by_alias=True, exclude_none=True)}
