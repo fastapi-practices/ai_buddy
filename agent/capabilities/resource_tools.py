@@ -16,13 +16,16 @@ from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityRes
 from backend.plugin.ai_buddy.enums import AIBuddyAssistantCategory, AIBuddyChatGenerationType, AIBuddyOrigin
 from backend.plugin.ai_buddy.model.assistant import AIBuddyAssistant
 from backend.plugin.ai_buddy.model.cron import AIBuddyCron
-from backend.plugin.ai_buddy.model.expert import AIBuddyExpert
 from backend.plugin.ai_buddy.model.knowledge_base import AIBuddyKnowledgeBase
 from backend.plugin.ai_buddy.model.mcp import AIBuddyMcp
 from backend.plugin.ai_buddy.model.skill import AIBuddySkill
 from backend.plugin.ai_buddy.schema.assistant import CreateAIBuddyAssistantParam, UpdateAIBuddyAssistantParam
 from backend.plugin.ai_buddy.schema.cron import CreateAIBuddyCronParam
-from backend.plugin.ai_buddy.schema.expert import CreateAIBuddyExpertParam, UpdateAIBuddyExpertParam
+from backend.plugin.ai_buddy.schema.expert import (
+    CreateAIBuddyExpertParam,
+    GetAIBuddyExpertDetail,
+    UpdateAIBuddyExpertParam,
+)
 from backend.plugin.ai_buddy.service.assistant_service import ai_buddy_assistant_service
 from backend.plugin.ai_buddy.service.cron_service import ai_buddy_cron_service
 from backend.plugin.ai_buddy.service.expert_service import ai_buddy_expert_service
@@ -40,7 +43,7 @@ _LIST_LIMIT = 30
 _DESCRIPTION_PREVIEW_CHARS = 60
 
 type ResourceKind = Literal['cron', 'assistant', 'expert', 'skill', 'mcp', 'knowledge_base']
-type ResourceRow = AIBuddyAssistant | AIBuddyExpert | AIBuddySkill | AIBuddyMcp | AIBuddyKnowledgeBase
+type ResourceRow = AIBuddyAssistant | GetAIBuddyExpertDetail | AIBuddySkill | AIBuddyMcp | AIBuddyKnowledgeBase
 
 
 def build_resource_tools_capability(ctx: CapabilityContext) -> CapabilityResult:

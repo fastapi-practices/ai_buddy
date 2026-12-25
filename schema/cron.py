@@ -4,6 +4,7 @@ from pydantic import ConfigDict, Field, field_validator
 
 from backend.common.enums import StatusType
 from backend.common.schema import SchemaBase
+from backend.plugin.ai_buddy.schema.resource import AIBuddyResourceId
 
 
 class AIBuddyCronSchemaBase(SchemaBase):
@@ -46,6 +47,7 @@ class GetAIBuddyCronDetail(AIBuddyCronSchemaBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(description='任务 ID')
+    mcp_ids: list[AIBuddyResourceId] = Field(default_factory=list, description='本轮 MCP ID 列表')
     name: str = Field(description='任务名称')
     user_id: int = Field(description='用户 ID')
     last_run_time: datetime | None = Field(None, description='最近执行时间')

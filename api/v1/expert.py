@@ -11,6 +11,7 @@ from backend.database.db import CurrentSession, CurrentSessionTransaction
 from backend.plugin.ai_buddy.schema.expert import (
     AIBuddyExpertQueryParam,
     ApplyAIBuddyExpertParam,
+    ApplyAIBuddyExpertResult,
     CreateAIBuddyExpertParam,
     GetAIBuddyExpertDetail,
     GetAIBuddyExpertWithRelationDetail,
@@ -28,7 +29,7 @@ async def get_all_ai_buddy_experts(
     db: CurrentSession,
 ) -> ResponseSchemaModel[list[GetAIBuddyExpertDetail]]:
     data = await ai_buddy_expert_service.get_all(db=db, user_id=request.user.id)
-    return response_base.success(data=[GetAIBuddyExpertDetail.model_validate(item) for item in data])
+    return response_base.success(data=data)
 
 
 @router.get(
@@ -158,14 +159,14 @@ async def apply_ai_buddy_expert(
     db: CurrentSessionTransaction,
     pk: Annotated[int, Path(description='专家 ID')],
     obj: ApplyAIBuddyExpertParam,
-) -> ResponseSchemaModel[dict]:
+) -> ResponseSchemaModel[ApplyAIBuddyExpertResult]:
     data = await ai_buddy_expert_service.apply_to_assistant(
         db=db,
         pk=pk,
         user_id=request.user.id,
         name=obj.name,
     )
-    return response_base.success(data=data)
+    return response_base.success(data=ApplyAIBuddyExpertResult.model_validate(data))
 
 
 @router.delete(

@@ -14,6 +14,7 @@ from backend.plugin.ai_buddy.model.expert import AIBuddyExpert
 from backend.plugin.ai_buddy.schema.assistant import CreateAIBuddyAssistantParam
 from backend.plugin.ai_buddy.schema.expert import (
     CreateAIBuddyExpertParam,
+    GetAIBuddyExpertDetail,
     GetAIBuddyExpertWithRelationDetail,
     UpdateAIBuddyExpertParam,
 )
@@ -28,7 +29,7 @@ class AIBuddyExpertService:
     """AI 专家模板服务类"""
 
     @staticmethod
-    async def get_all(*, db: AsyncSession, user_id: int) -> Sequence[AIBuddyExpert]:
+    async def get_all(*, db: AsyncSession, user_id: int) -> Sequence[GetAIBuddyExpertDetail]:
         """
         获取当前用户可用的所有专家模板
 
@@ -36,7 +37,13 @@ class AIBuddyExpertService:
         :param user_id: 用户 ID
         :return:
         """
-        return await ai_buddy_expert_dao.get_all(db, user_id)
+        experts = await ai_buddy_expert_dao.get_all(db, user_id)
+        items = [GetAIBuddyExpertDetail.model_validate(expert) for expert in experts]
+        mcp_ids = {pk for item in items for pk in item.mcp_ids}
+        available = await ai_buddy_mcp_dao.get_available_ids(db, mcp_ids, user_id)
+        for item in items:
+            item.mcp_ids = [pk for pk in item.mcp_ids if pk in available]
+        return items
 
     @staticmethod
     async def get(*, db: AsyncSession, pk: int, user_id: int, is_superuser: bool = False) -> AIBuddyExpert:
@@ -191,6 +198,8 @@ class AIBuddyExpertService:
         """
         expert = await self.get(db=db, pk=pk, user_id=user_id)
         assistant_name = (name or '').strip() or expert.name
+        mcp_ids = dict.fromkeys(expert.mcp_ids or [])
+        available = await ai_buddy_mcp_dao.get_available_ids(db, set(mcp_ids), user_id)
         await ai_buddy_assistant_service.create(
             db=db,
             obj=CreateAIBuddyAssistantParam(
@@ -205,7 +214,7 @@ class AIBuddyExpertService:
         await ai_buddy_expert_dao.increment_usage(db, pk)
         return {
             'assistant_id': None if created is None else created.id,
-            'mcp_ids': list(expert.mcp_ids or []),
+            'mcp_ids': [pk for pk in mcp_ids if pk in available],
             'skill_ids': list(expert.skill_ids or []),
             'knowledge_ids': list(expert.knowledge_ids or []),
             'starters': list(expert.starters or []),

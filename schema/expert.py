@@ -6,6 +6,7 @@ from pydantic import ConfigDict, Field, field_validator
 from backend.common.schema import SchemaBase
 from backend.plugin.ai_buddy.schema.knowledge_base import GetAIBuddyKnowledgeBaseDetail
 from backend.plugin.ai_buddy.schema.mcp import GetAIBuddyMcpDetail
+from backend.plugin.ai_buddy.schema.resource import AIBuddyResourceId
 from backend.plugin.ai_buddy.schema.skill import GetAIBuddySkillSearchDetail
 
 
@@ -56,6 +57,7 @@ class GetAIBuddyExpertDetail(AIBuddyExpertSchemaBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(description='专家 ID')
+    mcp_ids: list[AIBuddyResourceId] = Field(default_factory=list, description='默认 MCP ID 列表')
     user_id: int = Field(description='用户 ID')
     usage_count: int = Field(default=0, description='使用次数')
     created_time: datetime = Field(description='创建时间')
@@ -71,6 +73,16 @@ class GetAIBuddyExpertWithRelationDetail(GetAIBuddyExpertDetail):
     mcps: list[GetAIBuddyMcpDetail] = Field(default_factory=list, description='默认 MCP 列表')
     skills: list[GetAIBuddySkillSearchDetail] = Field(default_factory=list, description='默认技能列表')
     knowledge_bases: list[GetAIBuddyKnowledgeBaseDetail] = Field(default_factory=list, description='默认知识库列表')
+
+
+class ApplyAIBuddyExpertResult(SchemaBase):
+    """应用专家后客户端可直接选中的资源"""
+
+    assistant_id: AIBuddyResourceId | None
+    mcp_ids: list[AIBuddyResourceId]
+    skill_ids: list[AIBuddyResourceId]
+    knowledge_ids: list[AIBuddyResourceId]
+    starters: list[str]
 
 
 class ApplyAIBuddyExpertParam(SchemaBase):
