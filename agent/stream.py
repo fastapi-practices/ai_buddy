@@ -401,13 +401,13 @@ async def build_streaming_response(
     claimed = False
     try:
         frontend_tool_results = build_frontend_tool_results(run_input=run_input, message_history=message_history)
-        frontend_tools, desktop_shell = split_frontend_tools(run_input.tools or ())
+        frontend_tools, desktop_shell, local_mcp = split_frontend_tools(run_input.tools or ())
         deps = ChatAgentDeps(
             user_id=user_id,
             conversation_id=resolved_conversation_id,
             assistant_message_id=persistence.assistant_message_id,
             desktop_shell=desktop_shell,
-            has_frontend_tools=bool(frontend_tools),
+            has_frontend_tools=bool(frontend_tools) or local_mcp is not None,
         )
         # 用户输入已经入库，前端工具结果通过 deferred_tool_results 继续运行
         stream_run_input = run_input.model_copy(update={'messages': [], 'tools': frontend_tools})
@@ -451,6 +451,7 @@ async def build_streaming_response(
             )
         event_stream = adapter.run_stream(
             deps=deps,
+            toolsets=[local_mcp] if local_mcp is not None else None,
             message_history=message_history,
             deferred_tool_results=deferred_tool_results,
             conversation_id=resolved_conversation_id,

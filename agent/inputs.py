@@ -1,3 +1,6 @@
+import json
+import re
+
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -10,17 +13,21 @@ from pydantic_ai import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    RunContext,
     ToolCallPart,
     ToolFailed,
     ToolReturn,
     ToolReturnPart,
 )
+from pydantic_ai import Tool as AgentTool
+from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.ui.ag_ui import AGUIAdapter
 
 from backend.common.exception import errors
 from backend.database.db import uuid4_str
+from backend.plugin.ai_buddy.agent.input_requests import wait_for_input
 from backend.plugin.ai_buddy.agent.types import ChatAgent
-from backend.plugin.ai_buddy.dataclasses import ChatRunContext
+from backend.plugin.ai_buddy.dataclasses import ChatAgentDeps, ChatRunContext
 from backend.plugin.ai_buddy.schema.chat import AIBuddyForwardedPropsParam, parse_forwarded_props
 
 _DEFERRED_REQUESTS_KEY = 'buddy_deferred_tool_requests'
@@ -155,23 +162,65 @@ def record_deferred_tool_requests(*, result: AgentRunResult[Any], tools: Sequenc
             message.metadata = {**(message.metadata or {}), 'ag_ui_frontend_tool_calls': message_calls}
 
 
-def split_frontend_tools(tools: Sequence[Tool]) -> tuple[list[Tool], Literal['sh', 'powershell'] | None]:
+async def call_local_mcp(ctx: RunContext[ChatAgentDeps], /, **arguments: Any) -> str:
+    """仅请求本轮已声明的桌面工具，由客户端确认并返回结果"""
+    deps = ctx.deps
+    if not ctx.tool_name or not deps.conversation_id or not deps.publish_user_input:
+        return '本机 MCP 不可用'
+    payload = json.dumps(arguments, ensure_ascii=False, allow_nan=False)
+    if len(payload) > 64000:
+        return '本机 MCP 调用参数过长'
+    response = await wait_for_input(
+        conversation_id=deps.conversation_id,
+        emit=deps.publish_user_input,
+        title='本机 MCP',
+        questions=[],
+        tool_call_id=ctx.tool_call_id,
+        local_mcp=(ctx.tool_name, payload),
+    )
+    return response['output'] if isinstance(response, dict) else '用户已取消本机 MCP 调用'
+
+
+def split_frontend_tools(
+    tools: Sequence[Tool],
+) -> tuple[list[Tool], Literal['sh', 'powershell'] | None, FunctionToolset[ChatAgentDeps] | None]:
     """
-    提取桌面端声明的命令语法，避免适配器重复注册由后端管理审批的 local_shell
+    分离本机 MCP 与沙箱声明，其他前端工具仍交由 AG-UI 适配器处理
 
     :param tools: AG-UI 客户端声明的工具
     :return:
     """
     frontend_tools = []
     shell = None
+    local: dict[str, AgentTool[ChatAgentDeps]] = {}
     for tool in tools:
+        if tool.name.startswith('local_mcp_'):
+            if (
+                not re.fullmatch(r'local_mcp_[0-9a-f]{24}_[A-Za-z0-9_-]{1,29}', tool.name)
+                or tool.name in local
+                or len(local) >= 128
+                or len(tool.description or '') > 4096
+                or not isinstance(tool.parameters, dict)
+                or tool.parameters.get('type') != 'object'
+                or len(json.dumps(tool.parameters, ensure_ascii=False)) > 64000
+            ):
+                raise errors.RequestError(msg='本机 MCP 工具声明无效')
+            local[tool.name] = AgentTool.from_schema(
+                function=call_local_mcp,
+                name=tool.name,
+                description=tool.description,
+                json_schema=tool.parameters,
+                takes_ctx=True,
+                sequential=True,
+            )
+            continue
         if tool.name != 'local_shell':
             frontend_tools.append(tool)
             continue
         syntax = (tool.metadata or {}).get('shell')
         if syntax in ('sh', 'powershell'):
             shell = syntax
-    return frontend_tools, shell
+    return frontend_tools, shell, FunctionToolset(list(local.values())) if local else None
 
 
 def build_frontend_tool_results(

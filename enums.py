@@ -536,6 +536,7 @@ class AIBuddyInputRequestKind(StrEnum):
     """用户输入请求类型"""
 
     local_sandbox = 'local_sandbox'
+    local_mcp = 'local_mcp'
     questions = 'questions'
     secret = 'secret'
 

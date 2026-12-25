@@ -120,13 +120,15 @@ async def resolve_input_request(*, conversation_id: str, request_id: str, obj: R
         raise errors.ConflictError(msg='输入请求已处理或生成任务已结束')
     response: dict[str, Any] = {}
     if not obj.cancelled:
-        if record['kind'] == AIBuddyInputRequestKind.local_sandbox:
+        if record['kind'] in (AIBuddyInputRequestKind.local_mcp, AIBuddyInputRequestKind.local_sandbox):
             answers = obj.answers or {}
             output = answers.get('output')
-            use_cloud = record.get('cloud_available') is True and answers == {'use_cloud': 'yes'}
-            has_output = set(answers) == {'output'} and isinstance(output, str) and 0 < len(output) <= 18000
+            sandbox = record['kind'] == AIBuddyInputRequestKind.local_sandbox
+            use_cloud = sandbox and record.get('cloud_available') is True and answers == {'use_cloud': 'yes'}
+            limit = 18000 if sandbox else 64000
+            has_output = set(answers) == {'output'} and isinstance(output, str) and 0 < len(output) <= limit
             if obj.secret is not None or not (use_cloud or has_output):
-                raise errors.RequestError(msg='本地沙箱结果无效')
+                raise errors.RequestError(msg='本机工具结果无效')
             response['answers'] = answers
         elif record['kind'] == AIBuddyInputRequestKind.secret:
             value = obj.secret.get_secret_value() if obj.secret else ''
@@ -187,6 +189,7 @@ async def wait_for_input(
     emit: Callable[[dict[str, Any]], Awaitable[None]],
     tool_call_id: str | None = None,
     secret: dict[str, str] | None = None,
+    local_mcp: tuple[str, str] | None = None,
     local_command: tuple[Literal['sh', 'powershell'], str, bool] | None = None,
 ) -> dict[str, Any] | SecretStr | None:
     """
@@ -198,14 +201,15 @@ async def wait_for_input(
     :param emit: 事件回调
     :param tool_call_id: 工具调用 ID
     :param secret: 是否包含敏感内容
+    :param local_mcp: 本轮桌面工具标识和 JSON 参数
     :param local_command: 桌面端命令语法、命令和本轮能否请求云端执行
     :return:
     """
     kind = AIBuddyInputRequestKind.secret if secret else AIBuddyInputRequestKind.questions
-    if local_command is not None:
-        if secret or questions:
-            raise errors.RequestError(msg='本地沙箱命令无效')
-        kind = AIBuddyInputRequestKind.local_sandbox
+    if local_command is not None or local_mcp is not None:
+        if secret or questions or (local_command is not None and local_mcp is not None):
+            raise errors.RequestError(msg='本机工具请求无效')
+        kind = AIBuddyInputRequestKind.local_mcp if local_mcp else AIBuddyInputRequestKind.local_sandbox
     if kind == AIBuddyInputRequestKind.questions and (
         not questions or len(questions) > 10 or len({item.id for item in questions}) != len(questions)
     ):
@@ -223,6 +227,7 @@ async def wait_for_input(
         'request_id': request_id,
         'run_id': run_id,
         'kind': kind,
+        **({'mcp_tool': local_mcp[0], 'mcp_arguments': local_mcp[1]} if local_mcp else {}),
         **(
             {'shell': local_command[0], 'command': local_command[1], 'cloud_available': local_command[2]}
             if local_command
