@@ -15,6 +15,7 @@ from backend.plugin.ai_buddy.agent.durability.recovery import recovery_loop
 from backend.plugin.ai_buddy.agent.memory_store import reset_memory_store
 from backend.plugin.ai_buddy.agent.runs import shutdown_runs as shutdown_chat_runs
 from backend.plugin.ai_buddy.cron.tasks import tick_due_crons
+from backend.plugin.ai_buddy.schema.client import GetAIBuddyClientOptionDetail
 from backend.plugin.ai_buddy.schema.object import AIBuddyObjectGarbageCollectParam
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 from backend.plugin.ai_buddy.service.follow_up_service import ai_buddy_follow_up_service
@@ -113,11 +114,12 @@ async def _object_gc_loop() -> None:
 
 def setup(app: FastAPI) -> None:
     """
-    注册操作日志、访问日志和校验错误的脱敏规则，避免聊天内容与 OAuth 凭据泄露
+    初始化客户端可用功能并注册日志脱敏规则
 
     :param app: FastAPI 应用
     :return:
     """
+    app.state.ai_buddy_client_options = GetAIBuddyClientOptionDetail()
     redaction.register(
         body_paths=[
             r'/input-requests/',

@@ -7,6 +7,7 @@ from backend.plugin.ai_buddy.api.v1.assistant import router as assistant_router
 from backend.plugin.ai_buddy.api.v1.attachment import router as attachment_router
 from backend.plugin.ai_buddy.api.v1.channel import router as channel_router
 from backend.plugin.ai_buddy.api.v1.chat import router as chat_router
+from backend.plugin.ai_buddy.api.v1.client import router as client_router
 from backend.plugin.ai_buddy.api.v1.conversation import router as conversation_router
 from backend.plugin.ai_buddy.api.v1.conversation_transfer import router as conversation_transfer_router
 from backend.plugin.ai_buddy.api.v1.cron import router as cron_router
@@ -36,6 +37,7 @@ from backend.plugin.ai_buddy.api.v1.web_search import router as web_search_route
 v1 = APIRouter(prefix=settings.FASTAPI_API_V1_PATH)
 
 v1.include_router(chat_router, prefix='/chat', tags=['AI 对话'])
+v1.include_router(client_router, prefix='/ai-buddy/client-options', tags=['AI 客户端'])
 v1.include_router(image_router, prefix='/images', tags=['AI 生图'])
 v1.include_router(model_option_router, prefix='/model-options', tags=['AI 模型管理'])
 v1.include_router(web_search_router, prefix='/web-search-options', tags=['AI 联网搜索'])
