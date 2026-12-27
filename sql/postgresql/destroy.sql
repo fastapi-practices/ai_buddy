@@ -50,6 +50,10 @@ delete from sys_menu where name = 'PluginAIBuddy';
 delete from sys_config
 where "key" in (
     'AI_BUDDY_CONFIG_STATUS',
+    'AI_BUDDY_BAIDU_API_KEY',
+    'AI_BUDDY_DOUBAO_API_KEY',
+    'AI_BUDDY_BOCHA_API_KEY',
+    'AI_BUDDY_SEARCH_POLICY',
     'AI_BUDDY_EXA_API_KEY',
     'AI_BUDDY_TAVILY_API_KEY',
     'AI_BUDDY_HTTP_MAX_RETRIES',

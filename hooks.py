@@ -122,11 +122,12 @@ def setup(app: FastAPI) -> None:
     redaction.register(
         body_paths=[
             r'/input-requests/',
+            r'/web-search-options/settings/?$',
             r'/(?:chat/completions|images/generations|mcps/oauth/callback)/?$',
             r'/mcps/(?:.*/)?oauth(?:/config)?/?$',
         ],
         query_paths=[r'/mcps/oauth/callback/?$'],
-        opaque_fields=['messages', 'forwardedprops', 'forwarded_props'],
+        opaque_fields=['messages', 'forwardedprops', 'forwarded_props', 'credentials'],
     )
 
 

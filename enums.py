@@ -184,11 +184,7 @@ class AIBuddyWebSearchType(StrEnum):
     """网络搜索模式"""
 
     off = 'off'
-    builtin = 'builtin'
-    exa = 'exa'
-    tavily = 'tavily'
-    duckduckgo = 'duckduckgo'
-    keenable = 'keenable'
+    smart = 'smart'
 
 
 class AIBuddyChatThinkingType(StrEnum):

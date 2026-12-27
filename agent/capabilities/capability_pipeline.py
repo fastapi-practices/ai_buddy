@@ -204,4 +204,4 @@ def _validate_capability_mix(
     if has_fn_source and not supports_tools:
         raise errors.RequestError(msg='当前模型不支持函数工具，请更换模型或关闭 MCP 与本地搜索')
     if has_fn_source and provider_type == AIBuddyProviderType.google and has_builtin:
-        raise errors.RequestError(msg='Google 模型不支持同时使用原生工具和函数工具，请将联网搜索改为非内置模式')
+        raise errors.RequestError(msg='Google 模型不支持同时使用原生工具和函数工具，请更换模型或关闭联网搜索')

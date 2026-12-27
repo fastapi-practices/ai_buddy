@@ -50,6 +50,10 @@ values
 insert into sys_config (id, name, type, "key", value, is_frontend, remark, created_time, updated_time)
 values
 (2147098509659213846, '状态', 'AI', 'AI_BUDDY_CONFIG_STATUS', '1', false, null, now(), null),
+(2147098509659230121, '百度千帆 API Key', 'AI', 'AI_BUDDY_BAIDU_API_KEY', '', false, null, now(), null),
+(2147098509659230122, '豆包搜索 API Key', 'AI', 'AI_BUDDY_DOUBAO_API_KEY', '', false, null, now(), null),
+(2147098509659230123, '博查 API Key', 'AI', 'AI_BUDDY_BOCHA_API_KEY', '', false, null, now(), null),
+(2147098509659230124, '联网搜索策略', 'AI', 'AI_BUDDY_SEARCH_POLICY', '{}', false, null, now(), null),
 (2147098509659213847, 'Exa API Key', 'AI', 'AI_BUDDY_EXA_API_KEY', '', false, '用于 AI 联网搜索的 Exa API Key', now(), null),
 (2147098509659213848, 'Tavily API Key', 'AI', 'AI_BUDDY_TAVILY_API_KEY', '', false, '用于 AI 联网搜索的 Tavily API Key', now(), null),
 (2147098509659213865, '模型请求重试次数', 'AI', 'AI_BUDDY_HTTP_MAX_RETRIES', '5', false, '用于模型供应商 HTTP 请求的最大重试次数', now(), null),

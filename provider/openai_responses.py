@@ -1,4 +1,4 @@
-from typing import Any, ClassVar
+from typing import ClassVar
 
 import httpx2
 
@@ -10,7 +10,7 @@ from pydantic_ai.models.openai import OpenAIResponsesModel, OpenAIResponsesModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from backend.plugin.ai_buddy.dataclasses import ProviderModelSnapshot
-from backend.plugin.ai_buddy.enums import AIBuddyProviderType, AIBuddyWebSearchType
+from backend.plugin.ai_buddy.enums import AIBuddyProviderType
 from backend.plugin.ai_buddy.provider.base import (
     ProviderAdapter,
     ProviderCapabilities,
@@ -18,7 +18,6 @@ from backend.plugin.ai_buddy.provider.base import (
 )
 from backend.plugin.ai_buddy.provider.openai_image import OpenAICompatibleImageGenerationModel
 from backend.plugin.ai_buddy.provider.seedream import SeedreamImageGenerationModel, is_seedream_model
-from backend.plugin.ai_buddy.schema.chat import AIBuddyForwardedPropsParam
 from backend.plugin.ai_buddy.utils.model_listing import list_openai_compat_models
 
 
@@ -118,21 +117,3 @@ class OpenAIResponsesAdapter(ProviderAdapter):
         :return:
         """
         return await list_openai_compat_models(provider_type=cls.provider_type, api_key=api_key, api_host=api_host)
-
-    @staticmethod
-    def resolve_extra_settings(
-        *,
-        forwarded_props: AIBuddyForwardedPropsParam,
-        model_name: str | None = None,
-    ) -> dict[str, Any]:
-        """
-        根据请求附加 Responses 专属 settings
-
-        :param forwarded_props: 聊天扩展参数
-        :param model_name: 模型名称
-        :return:
-        """
-        extras: dict[str, Any] = {}
-        if getattr(forwarded_props, 'web_search', None) == AIBuddyWebSearchType.builtin:
-            extras['openai_include_web_search_sources'] = True
-        return extras

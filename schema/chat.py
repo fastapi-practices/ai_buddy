@@ -45,7 +45,9 @@ class AIBuddyChatRuntimeParam(AIBuddyChatSchemaBase):
     memory_enabled: bool | None = Field(default=True, description='是否启用跨会话记忆，空值沿用默认（开启）')
     tool_policies: dict[str, AIBuddyToolPolicy] | None = Field(None, description='本轮工具策略覆盖，allow/ask/deny')
     permission_profile_id: int | None = Field(None, description='服务端工具权限预设 ID')
-    web_search: AIBuddyWebSearchType = Field(default=AIBuddyWebSearchType.off, description='网络搜索模式')
+    web_search: AIBuddyWebSearchType = Field(
+        default=AIBuddyWebSearchType.off, description='是否联网，off 关闭，smart 按企业策略联网'
+    )
     workspace_ref: AIBuddyChatWorkspaceRefParam | None = Field(None, description='工作区引用')
     advisor_model: str | None = Field(None, description='顾问模型名称，空值表示不启用')
     file_understanding_model: str | None = Field(None, description='当前供应商下的文件理解模型，空值表示不启用')

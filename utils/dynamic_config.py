@@ -82,6 +82,9 @@ def _ocr_backend(value: str) -> str:
 
 
 _AI_CONFIG_MAPPING: dict[str, Callable[[str], object]] = {
+    'AI_BUDDY_BAIDU_API_KEY': str,
+    'AI_BUDDY_DOUBAO_API_KEY': str,
+    'AI_BUDDY_BOCHA_API_KEY': str,
     'AI_BUDDY_EXA_API_KEY': str,
     'AI_BUDDY_KEENABLE_API_KEY': str,
     'AI_BUDDY_TAVILY_API_KEY': str,
@@ -148,6 +151,10 @@ async def get_ai_buddy_config_snapshot(db: AsyncSession) -> tuple[StatusType, di
     :return:
     """
     values = {
+        'AI_BUDDY_SEARCH_POLICY': '{}',
+        'AI_BUDDY_BAIDU_API_KEY': settings.AI_BUDDY_BAIDU_API_KEY,
+        'AI_BUDDY_DOUBAO_API_KEY': settings.AI_BUDDY_DOUBAO_API_KEY,
+        'AI_BUDDY_BOCHA_API_KEY': settings.AI_BUDDY_BOCHA_API_KEY,
         'AI_BUDDY_EXA_API_KEY': settings.AI_BUDDY_EXA_API_KEY,
         'AI_BUDDY_KEENABLE_API_KEY': settings.AI_BUDDY_KEENABLE_API_KEY,
         'AI_BUDDY_TAVILY_API_KEY': settings.AI_BUDDY_TAVILY_API_KEY,

@@ -3,12 +3,12 @@ from pydantic_ai.capabilities import Capability
 
 from backend.plugin.ai_buddy.agent.capabilities.sandbox_tools import sandbox_tools_enabled
 from backend.plugin.ai_buddy.dataclasses import CapabilityContext, CapabilityResult
-from backend.plugin.ai_buddy.enums import AIBuddyAgentMode
+from backend.plugin.ai_buddy.enums import AIBuddyAgentMode, AIBuddyWebSearchType
 from backend.plugin.ai_buddy.schema.chat import AIBuddyChatForwardedPropsParam
 
 _CHAT_CONSTRAINTS = (
     '当前是对话模式，围绕用户的问题进行解释、讨论、总结和轻量起草，直接回复有用的内容。'
-    '可以根据需要使用联网搜索、资料检索和用户已选择的业务工具。'
+    '可以根据需要使用资料检索和用户已选择的业务工具。'
     '不要自动启动任务规划、子代理或工具编排，不要主动保存或修改工作产物。'
     '需要持续执行多步任务、批量处理或保存产物时，提示用户切换工作模式。'
     '不要声称已经访问本机文件、修改仓库或执行 shell。'
@@ -46,6 +46,13 @@ def build_work_context_capability(ctx: CapabilityContext) -> CapabilityResult:
 
     chat = ctx.forwarded_props.agent_mode == AIBuddyAgentMode.chat
     parts = [_CHAT_CONSTRAINTS if chat else _WORK_CONSTRAINTS]
+    if ctx.forwarded_props.web_search != AIBuddyWebSearchType.smart:
+        parts.append('本轮已关闭联网搜索。不要借助其他工具搜索公开网络，也不要声称已联网核实。')
+    else:
+        parts.append(
+            '本轮允许联网搜索。涉及公开的时效信息或用户明确要求查证时，请搜索并附来源。'
+            '内部事务优先检索已授权资料，不要把内部信息发送到公开网络。'
+        )
     if sandbox_tools_enabled(ctx):
         parts.append(_SANDBOX_CONSTRAINTS)
     if ctx.assistant_name:
