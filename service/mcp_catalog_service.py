@@ -33,7 +33,7 @@ class AIBuddyMcpCatalogService:
         if inspect and is_superuser:
             server = await ai_buddy_mcp_service.get(db=db, pk=pk, user_id=user_id, is_superuser=True)
             if server.user_id not in (SYSTEM_OWNER_USER_ID, user_id):
-                raise errors.ForbiddenError(msg='不能测试其他用户的个人连接')
+                raise errors.ForbiddenError(msg='不能查看其他用户的个人连接')
         else:
             (server,) = await ai_buddy_mcp_service.get_by_ids(
                 db=db, mcp_ids=[pk], user_id=user_id, is_superuser=is_superuser
@@ -53,7 +53,7 @@ class AIBuddyMcpCatalogService:
     async def inspect(
         self, *, db: AsyncSession, pk: int, user_id: int, is_superuser: bool
     ) -> GetAIBuddyMcpCatalogDetail:
-        """连接测试只读取声明，不执行工具或加载资源正文"""
+        """读取服务声明的能力清单，不执行工具或加载资源正文"""
         started = monotonic()
         async with self._session(db=db, pk=pk, user_id=user_id, is_superuser=is_superuser, inspect=True) as session:
             tools = await session.discover_tools() if is_superuser else await session.list_tools()

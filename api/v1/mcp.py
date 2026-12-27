@@ -276,7 +276,7 @@ async def delete_ai_buddy_mcp(
     return response_base.fail()
 
 
-@router.post('/{pk}/inspect', summary='测试 MCP 连接并获取能力清单', dependencies=[DependsJwtAuth])
+@router.post('/{pk}/inspect', summary='获取 MCP 工具、提示词和资源清单', dependencies=[DependsJwtAuth])
 async def inspect_ai_buddy_mcp(
     request: Request, db: CurrentSession, pk: Annotated[int, Path(description='MCP ID')]
 ) -> ResponseSchemaModel[GetAIBuddyMcpCatalogDetail]:
