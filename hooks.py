@@ -20,12 +20,11 @@ from backend.plugin.ai_buddy.schema.object import AIBuddyObjectGarbageCollectPar
 from backend.plugin.ai_buddy.service.conversation_service import ai_buddy_conversation_service
 from backend.plugin.ai_buddy.service.follow_up_service import ai_buddy_follow_up_service
 from backend.plugin.ai_buddy.service.gateway_channel_service import ai_buddy_gateway_channel_service
-from backend.plugin.ai_buddy.service.knowledge_service import ai_buddy_knowledge_service
+from backend.plugin.ai_buddy.service.knowledge_index_service import ai_buddy_knowledge_index_service
 from backend.plugin.ai_buddy.service.object_service import ai_buddy_object_service
 from backend.plugin.ai_buddy.service.skill_service import ai_buddy_skill_service
 from backend.plugin.ai_buddy.utils.blocking_io import run_blocking_io, shutdown_blocking_io_tasks
 from backend.plugin.ai_buddy.utils.dynamic_config import load_ai_buddy_config
-from backend.plugin.ai_buddy.utils.knowledge_reindex import register_reindex_runner
 from backend.plugin.ai_buddy.utils.pg_pool import close_pg_pool
 from backend.plugin.ai_buddy.utils.skill_parser import load_builtin_skill_payloads
 
@@ -134,12 +133,12 @@ def setup(app: FastAPI) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
-    管理聊天后台任务、各平台通道和残留状态收敛，并登记知识索引重建函数
+    管理聊天后台任务、各平台通道和残留状态收敛，以及知识索引准备任务
 
     :param app: FastAPI 应用
     :return:
     """
-    register_reindex_runner(ai_buddy_knowledge_service.reindex_default_binding)
+    index_task = asyncio.create_task(ai_buddy_knowledge_index_service.run_worker(), name='ai-buddy-index-worker')
     reconcile_task = asyncio.create_task(
         _reconcile_stale_pending_loop(),
         name='ai-chat-stale-pending-reconciler',
@@ -165,6 +164,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     background = [
         task
         for task in (
+            index_task,
             reconcile_task,
             cron_task,
             builtin_skill_task,

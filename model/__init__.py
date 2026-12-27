@@ -11,6 +11,12 @@ from backend.plugin.ai_buddy.model.expert import AIBuddyExpert as AIBuddyExpert
 from backend.plugin.ai_buddy.model.follow_up import AIBuddyFollowUp as AIBuddyFollowUp
 from backend.plugin.ai_buddy.model.knowledge import AIBuddyKnowledge as AIBuddyKnowledge
 from backend.plugin.ai_buddy.model.knowledge_base import AIBuddyKnowledgeBase as AIBuddyKnowledgeBase
+from backend.plugin.ai_buddy.model.knowledge_index import AIBuddyKnowledgeIndex as AIBuddyKnowledgeIndex
+from backend.plugin.ai_buddy.model.knowledge_page import AIBuddyKnowledgePage as AIBuddyKnowledgePage
+from backend.plugin.ai_buddy.model.knowledge_publication import (
+    AIBuddyKnowledgePublication as AIBuddyKnowledgePublication,
+)
+from backend.plugin.ai_buddy.model.knowledge_strategy import AIBuddyKnowledgeStrategy as AIBuddyKnowledgeStrategy
 from backend.plugin.ai_buddy.model.mcp import AIBuddyMcp as AIBuddyMcp
 from backend.plugin.ai_buddy.model.mcp_oauth import AIBuddyMcpOauth as AIBuddyMcpOauth
 from backend.plugin.ai_buddy.model.mcp_oauth_config import AIBuddyMcpOauthConfig as AIBuddyMcpOauthConfig

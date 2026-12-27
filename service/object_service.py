@@ -23,6 +23,7 @@ from backend.plugin.ai_buddy.enums import (
     AIBuddyQueryLimit,
 )
 from backend.plugin.ai_buddy.model.knowledge import AIBuddyKnowledge
+from backend.plugin.ai_buddy.model.knowledge_page import AIBuddyKnowledgePage
 from backend.plugin.ai_buddy.model.object import AIBuddyObject
 from backend.plugin.ai_buddy.model.object_audit import AIBuddyObjectAudit
 from backend.plugin.ai_buddy.schema.object import (
@@ -349,6 +350,35 @@ class AIBuddyObjectService:
                 owners={obj.id: ('conversation', conversation_id) for obj in stored},
                 actor_id=user_id,
             )
+
+    async def sync_extraction_references(
+        self, *, db: AsyncSession, pages: Sequence[AIBuddyKnowledgePage], user_id: int, released: bool
+    ) -> None:
+        """版本正文使用独立引用，不改变原件和原始抽取文本的生命周期"""
+        grouped = {}
+        for page in pages:
+            if page.object_key and page.storage_id is not None:
+                grouped.setdefault(page.storage_id, {})[page.object_key] = page
+        for storage_id, items in grouped.items():
+            for keys in batched(sorted(items), _OBJECT_BATCH_SIZE):
+                objects = [
+                    AIBuddyObject(
+                        user_id=user_id,
+                        kind=AIBuddyObjectKind.knowledge.value,
+                        location=AIBuddyObjectLocation.s3.value,
+                        object_key=key,
+                        storage_id=storage_id,
+                        size=items[key].outline.get('bytes'),
+                        mime_type='text/plain',
+                    )
+                    for key in keys
+                ]
+                stored = await self._register_objects(db=db, user_id=user_id, storage_id=storage_id, objects=objects)
+                owners = {obj.id: ('knowledge_extract', str(items[obj.object_key].id)) for obj in stored}
+                if released:
+                    await self._release_references(db=db, objects=stored, owners=owners, actor_id=None)
+                else:
+                    await self._add_references(db=db, objects=stored, owners=owners, actor_id=None)
 
     async def sync_knowledge_references(
         self, *, db: AsyncSession, documents: Sequence[AIBuddyKnowledge], released: bool

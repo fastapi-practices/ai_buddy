@@ -24,7 +24,9 @@ async def build_workspace_capability(ctx: CapabilityContext) -> CapabilityResult
 
     if workspace_ref.kind == 'knowledge':
         try:
-            knowledge = await ai_buddy_knowledge_service.get(db=ctx.db, pk=workspace_ref.id, user_id=ctx.user_id)
+            knowledge = await ai_buddy_knowledge_service.get_evidence(
+                db=ctx.db, pk=workspace_ref.id, user_id=ctx.user_id
+            )
         except errors.NotFoundError:
             return CapabilityResult(capability=None)
         source = f'\n来源：{knowledge.source}' if knowledge.source else ''

@@ -13,7 +13,9 @@ from backend.database.db import CurrentSession, CurrentSessionTransaction
 from backend.plugin.ai_buddy.schema.knowledge import (
     AIBuddyKnowledgeDocumentAllQueryParam,
     AIBuddyKnowledgeDocumentQueryParam,
+    AIBuddyKnowledgePublicationParam,
     GetAIBuddyKnowledgeDetail,
+    GetAIBuddyKnowledgePublicationDetail,
 )
 from backend.plugin.ai_buddy.service.knowledge_service import ai_buddy_knowledge_service
 from backend.plugin.ai_buddy.utils.knowledge_parser import parse_knowledge_texts
@@ -214,3 +216,38 @@ async def delete_ai_buddy_knowledge_document(
     if count > 0:
         return response_base.success()
     return response_base.fail()
+
+
+@router.get(
+    '/{pk}/documents/{doc_id}/publication',
+    summary='查看文档问答适用条件',
+    dependencies=[Depends(RequestPermission('ai:knowledge:edit')), DependsRBAC],
+)
+async def get_ai_buddy_knowledge_publication(
+    request: Request,
+    db: CurrentSession,
+    pk: Annotated[int, Path(description='知识库 ID')],
+    doc_id: Annotated[int, Path(description='文档 ID')],
+) -> ResponseSchemaModel[GetAIBuddyKnowledgePublicationDetail]:
+    data = await ai_buddy_knowledge_service.publication(
+        db=db, user_id=request.user.id, is_superuser=request.user.is_superuser, base_id=pk, doc_id=doc_id
+    )
+    return response_base.success(data=data)
+
+
+@router.put(
+    '/{pk}/documents/{doc_id}/publication',
+    summary='编辑文档问答适用条件',
+    dependencies=[Depends(RequestPermission('ai:knowledge:edit')), DependsRBAC],
+)
+async def update_ai_buddy_knowledge_publication(
+    request: Request,
+    db: CurrentSessionTransaction,
+    pk: Annotated[int, Path(description='知识库 ID')],
+    doc_id: Annotated[int, Path(description='文档 ID')],
+    obj: AIBuddyKnowledgePublicationParam,
+) -> ResponseModel:
+    await ai_buddy_knowledge_service.publication(
+        db=db, user_id=request.user.id, is_superuser=request.user.is_superuser, base_id=pk, doc_id=doc_id, obj=obj
+    )
+    return response_base.success()

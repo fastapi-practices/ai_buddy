@@ -2,7 +2,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.enums import StatusType
 from backend.common.exception import errors
-from backend.core.conf import settings
 from backend.plugin.ai_buddy.agent.generation.image import ImageGenerationHandler
 from backend.plugin.ai_buddy.crud.crud_default_model import ai_buddy_default_model_dao
 from backend.plugin.ai_buddy.crud.crud_model import ai_buddy_model_dao
@@ -10,8 +9,6 @@ from backend.plugin.ai_buddy.crud.crud_provider import ai_buddy_provider_dao
 from backend.plugin.ai_buddy.enums import AIBuddyModelKind
 from backend.plugin.ai_buddy.model import AIBuddyModel, AIBuddyProvider
 from backend.plugin.ai_buddy.schema.default_model import GetAIBuddyDefaultModelDetail, UpdateAIBuddyDefaultModelParam
-from backend.plugin.ai_buddy.utils.dynamic_config import load_ai_buddy_config
-from backend.plugin.ai_buddy.utils.knowledge_reindex import schedule_reindex
 from backend.plugin.ai_buddy.utils.model_catalog import eligible_for_default, require_default_kind
 from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
 
@@ -97,23 +94,11 @@ class AIBuddyDefaultModelService:
         if model.status != StatusType.enable:
             raise errors.RequestError(msg='模型已停用')
         self._validate_kind_binding(kind=kind, provider=provider, model=model)
-        if kind == AIBuddyModelKind.embedding:
-            await load_ai_buddy_config(db, reindex_on_change=False)
         default_model = await ai_buddy_default_model_dao.get_by_kind(db, kind)
-        previous_binding = (
-            (default_model.provider_id, default_model.model_id, default_model.status) if default_model else None
-        )
         if default_model:
             await ai_buddy_default_model_dao.update(db, default_model.id, obj)
         else:
             await ai_buddy_default_model_dao.create(db, kind, obj)
-        if (
-            kind == AIBuddyModelKind.embedding
-            and settings.AI_BUDDY_EMBEDDING_BACKEND == 'remote'
-            and obj.status == StatusType.enable
-            and previous_binding != (obj.provider_id, obj.model_id, obj.status)
-        ):
-            schedule_reindex(db=db)
 
     async def get_enabled_or_none(
         self,

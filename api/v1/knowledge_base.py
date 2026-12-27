@@ -10,9 +10,18 @@ from backend.common.security.rbac import DependsRBAC
 from backend.database.db import CurrentSession, CurrentSessionTransaction
 from backend.plugin.ai_buddy.schema.knowledge_base import (
     AIBuddyKnowledgeBaseQueryParam,
+    AIBuddyKnowledgeIndexParam,
+    AIBuddyKnowledgeIndexQueryParam,
     CreateAIBuddyKnowledgeBaseParam,
     GetAIBuddyKnowledgeBaseDetail,
+    GetAIBuddyKnowledgeIndexesDetail,
     UpdateAIBuddyKnowledgeBaseParam,
+)
+from backend.plugin.ai_buddy.schema.knowledge_strategy import (
+    AIBuddyKnowledgeStrategyParam,
+    AIBuddyKnowledgeWikiQueryParam,
+    GetAIBuddyKnowledgeStrategyDetail,
+    GetAIBuddyKnowledgeWikiPageDetail,
 )
 from backend.plugin.ai_buddy.schema.onnx_option import (
     DownloadAIBuddyOnnxParam,
@@ -20,6 +29,8 @@ from backend.plugin.ai_buddy.schema.onnx_option import (
     GetAIBuddyOnnxDownloadStatusDetail,
 )
 from backend.plugin.ai_buddy.service.knowledge_base_service import ai_buddy_knowledge_base_service
+from backend.plugin.ai_buddy.service.knowledge_index_service import ai_buddy_knowledge_index_service
+from backend.plugin.ai_buddy.service.knowledge_strategy_service import ai_buddy_knowledge_strategy_service
 from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
 
 router = APIRouter()
@@ -280,3 +291,83 @@ async def delete_ai_buddy_knowledge_base(
     if count > 0:
         return response_base.success()
     return response_base.fail()
+
+
+@router.get(
+    '/{pk}/indexes',
+    summary='预览知识库升级范围及版本',
+    dependencies=[Depends(RequestPermission('ai:knowledge:edit')), DependsRBAC],
+)
+async def get_ai_buddy_knowledge_indexes(
+    request: Request,
+    db: CurrentSession,
+    pk: Annotated[int, Path(description='知识库 ID')],
+    query: Annotated[AIBuddyKnowledgeIndexQueryParam, Query()],
+) -> ResponseSchemaModel[GetAIBuddyKnowledgeIndexesDetail]:
+    data = await ai_buddy_knowledge_index_service.get(
+        db=db, pk=pk, user_id=request.user.id, is_superuser=request.user.is_superuser, revision=query.revision
+    )
+    return response_base.success(data=data)
+
+
+@router.post(
+    '/{pk}/indexes',
+    summary='准备、发布或管理知识库索引版本',
+    dependencies=[Depends(RequestPermission('ai:knowledge:edit')), DependsRBAC],
+)
+async def update_ai_buddy_knowledge_index(
+    request: Request,
+    db: CurrentSessionTransaction,
+    pk: Annotated[int, Path(description='知识库 ID')],
+    obj: AIBuddyKnowledgeIndexParam,
+) -> ResponseModel:
+    await ai_buddy_knowledge_index_service.update(
+        db=db, pk=pk, user_id=request.user.id, is_superuser=request.user.is_superuser, obj=obj
+    )
+    return response_base.success()
+
+
+@router.get(
+    '/{pk}/strategy',
+    summary='获取知识库检索和发布策略',
+    dependencies=[Depends(RequestPermission('ai:knowledge:edit')), DependsRBAC],
+)
+async def get_ai_buddy_knowledge_strategy(
+    request: Request,
+    db: CurrentSession,
+    pk: Annotated[int, Path(description='知识库 ID')],
+) -> ResponseSchemaModel[GetAIBuddyKnowledgeStrategyDetail]:
+    data = await ai_buddy_knowledge_strategy_service.manage(
+        db=db, pk=pk, user_id=request.user.id, is_superuser=request.user.is_superuser
+    )
+    return response_base.success(data=data)
+
+
+@router.put(
+    '/{pk}/strategy',
+    summary='保存知识库检索和发布策略',
+    dependencies=[Depends(RequestPermission('ai:knowledge:edit')), DependsRBAC],
+)
+async def update_ai_buddy_knowledge_strategy(
+    request: Request,
+    db: CurrentSessionTransaction,
+    pk: Annotated[int, Path(description='知识库 ID')],
+    obj: AIBuddyKnowledgeStrategyParam,
+) -> ResponseSchemaModel[GetAIBuddyKnowledgeStrategyDetail]:
+    data = await ai_buddy_knowledge_strategy_service.manage(
+        db=db, pk=pk, user_id=request.user.id, is_superuser=request.user.is_superuser, obj=obj
+    )
+    return response_base.success(data=data)
+
+
+@router.get('/{pk}/wiki', summary='浏览可见的知识库主题及关联资料', dependencies=[DependsJwtAuth])
+async def get_ai_buddy_knowledge_wiki(
+    request: Request,
+    db: CurrentSession,
+    pk: Annotated[int, Path(description='知识库 ID')],
+    query: Annotated[AIBuddyKnowledgeWikiQueryParam, Query()],
+) -> ResponseSchemaModel[list[GetAIBuddyKnowledgeWikiPageDetail]]:
+    data = await ai_buddy_knowledge_base_service.wiki(
+        db=db, pk=pk, user_id=request.user.id, is_superuser=request.user.is_superuser, query=query
+    )
+    return response_base.success(data=data)

@@ -24,3 +24,4 @@ numpy==2.5.5
 tokenizers==1.0.0
 rapidocr==3.10.1
 onnxruntime==1.32.0
+tiktoken==0.14.0

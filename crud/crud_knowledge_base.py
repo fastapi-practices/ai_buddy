@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy_crud_plus import CRUDPlus
 
@@ -26,6 +26,15 @@ class CRUDAIBuddyKnowledgeBase(CRUDPlus[AIBuddyKnowledgeBase]):
         :return:
         """
         return await self.select_model(db, pk, deleted=0)
+
+    async def lock(self, db: AsyncSession, pk: int) -> AIBuddyKnowledgeBase | None:
+        """锁定知识库，串行化版本发布与资料变动"""
+        return await db.scalar(
+            select(self.model)
+            .where(self.model.id == pk, self.model.deleted == 0)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
 
     async def get_visible(
         self, db: AsyncSession, pk: int, *, user_id: int, is_superuser: bool = False

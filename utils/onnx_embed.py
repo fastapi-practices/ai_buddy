@@ -142,6 +142,14 @@ def require_onnx_model_downloaded(model_id: str) -> str:
     return selected
 
 
+def onnx_embedding_revision(model_id: str) -> str:
+    """以实际下载的快照修订号隔离同名模型"""
+    snapshot = _cached_snapshot(require_onnx_model_downloaded(model_id))
+    if snapshot is None:
+        raise ValueError('本地模型快照不可用')
+    return snapshot.name
+
+
 def list_onnx_embedding_options() -> list[dict[str, object]]:
     """列出本地 ONNX 向量模型选项，含体积和下载状态"""
     return [

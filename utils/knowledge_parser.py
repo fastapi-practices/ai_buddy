@@ -2,7 +2,7 @@ import contextlib
 import json
 import mimetypes
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from io import BytesIO
 from math import ceil
 from pathlib import Path
@@ -103,6 +103,26 @@ def parse_knowledge_texts(value: str | None) -> dict[str, str]:
 
 
 # 目录、压缩包与文件格式校验共同决定本次上传结果
+def _table_lines(rows: Iterable[list[str]]) -> list[str]:
+    """保留空单元格的列位置，把表头随行交给检索"""
+    lines = []
+    columns = []
+    for row in rows:
+        if not any(row):
+            continue
+        if not columns:
+            columns = row
+            lines.append('\t'.join(columns))
+            continue
+        values = []
+        for index, value in enumerate(row):
+            if value:
+                key = columns[index] if index < len(columns) and columns[index] else f'列{index + 1}'
+                values.append(f'{key}={value}')
+        lines.append('\t'.join(values))
+    return lines
+
+
 def parse_knowledge_uploads(  # ruff: ignore[complex-structure]
     *,
     files: Sequence[tuple[str | None, bytes]],
@@ -226,10 +246,20 @@ def parse_knowledge_uploads(  # ruff: ignore[complex-structure]
                 if ext == 'docx':
                     try:
                         from docx import Document
+                        from docx.table import Table
                     except ImportError as exc:
                         raise errors.RequestError(msg='解析 docx 需要安装 python-docx') from exc
                     document = Document(BytesIO(data))
-                    text = '\n'.join(item.text.strip() for item in document.paragraphs if item.text.strip()).strip()
+                    blocks = []
+                    for block in document.iter_inner_content():
+                        if isinstance(block, Table):
+                            blocks.extend(
+                                _table_lines([[cell.text.strip() for cell in row.cells] for row in block.rows])
+                            )
+                        elif block.text.strip():
+                            heading = block.style and block.style.name and block.style.name.startswith('Heading')
+                            blocks.append(('## ' if heading else '') + block.text.strip())
+                    text = '\n'.join(blocks)
                 elif ext == 'pptx':
                     try:
                         from pptx import Presentation
@@ -237,8 +267,16 @@ def parse_knowledge_uploads(  # ruff: ignore[complex-structure]
                         raise errors.RequestError(msg='解析 pptx 需要安装 python-pptx') from exc
                     presentation = Presentation(BytesIO(data))
                     slide_texts: list[str] = []
-                    for slide in presentation.slides:
+                    for number, slide in enumerate(presentation.slides, 1):
+                        slide_texts.append(f'【第{number}页】')
                         for shape in slide.shapes:
+                            if shape.has_table:
+                                slide_texts.extend(
+                                    _table_lines([
+                                        [cell.text.strip() for cell in row.cells] for row in shape.table.rows
+                                    ])
+                                )
+                                continue
                             value = getattr(shape, 'text', None)
                             if isinstance(value, str) and value.strip():
                                 slide_texts.append(value.strip())
@@ -252,10 +290,13 @@ def parse_knowledge_uploads(  # ruff: ignore[complex-structure]
                     rows: list[str] = []
                     try:
                         for sheet in workbook.worksheets:
-                            for row in sheet.iter_rows(values_only=True):
-                                values = [str(item).strip() for item in row if item is not None and str(item).strip()]
-                                if values:
-                                    rows.append('\t'.join(values))
+                            rows.append(f'【工作表 {sheet.title}】')
+                            rows.extend(
+                                _table_lines(
+                                    ['' if item is None else str(item).strip() for item in row]
+                                    for row in sheet.iter_rows(values_only=True)
+                                )
+                            )
                     finally:
                         workbook.close()
                     text = '\n'.join(rows).strip()
@@ -395,7 +436,7 @@ def _extract_pdf_segments(data: bytes) -> list[KnowledgeSegment]:  # ruff: ignor
             except Exception as exc:
                 raise errors.RequestError(msg='PDF 页面解析失败') from exc
             if text:
-                segments.append(KnowledgeSegment(text=text))
+                segments.append(KnowledgeSegment(text=f'【第{index + 1}页】\n{text}'))
                 continue
             image: bytes | None = None
             if pdfium is not None:
@@ -437,7 +478,10 @@ def _extract_pdf_segments(data: bytes) -> list[KnowledgeSegment]:  # ruff: ignor
                     None,
                 )
             if image is not None:
-                segments.append(KnowledgeSegment(image=image, media_type='image/png'))
+                segments.extend((
+                    KnowledgeSegment(text=f'【第{index + 1}页】'),
+                    KnowledgeSegment(image=image, media_type='image/png'),
+                ))
     except errors.RequestError:
         raise
     except Exception as exc:

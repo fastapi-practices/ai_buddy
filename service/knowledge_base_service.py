@@ -8,16 +8,23 @@ from backend.common.exception import errors
 from backend.common.pagination import paging_data
 from backend.plugin.ai_buddy.crud.crud_knowledge import ai_buddy_knowledge_dao
 from backend.plugin.ai_buddy.crud.crud_knowledge_base import ai_buddy_knowledge_base_dao
+from backend.plugin.ai_buddy.crud.crud_knowledge_index import ai_buddy_knowledge_index_dao
+from backend.plugin.ai_buddy.crud.crud_knowledge_strategy import ai_buddy_knowledge_strategy_dao
 from backend.plugin.ai_buddy.model.knowledge_base import AIBuddyKnowledgeBase
 from backend.plugin.ai_buddy.schema.knowledge_base import (
     CreateAIBuddyKnowledgeBaseParam,
     UpdateAIBuddyKnowledgeBaseParam,
+)
+from backend.plugin.ai_buddy.schema.knowledge_strategy import (
+    AIBuddyKnowledgeWikiQueryParam,
+    GetAIBuddyKnowledgeWikiPageDetail,
 )
 from backend.plugin.ai_buddy.schema.onnx_option import (
     GetAIBuddyOnnxCatalogDetail,
     GetAIBuddyOnnxDownloadStatusDetail,
     GetAIBuddyOnnxOptionDetail,
 )
+from backend.plugin.ai_buddy.service.knowledge_index_service import ai_buddy_knowledge_index_service
 from backend.plugin.ai_buddy.service.knowledge_service import ai_buddy_knowledge_service
 from backend.plugin.ai_buddy.utils.dynamic_config import load_ai_buddy_config
 from backend.plugin.ai_buddy.utils.knowledge_ocr import (
@@ -36,7 +43,6 @@ from backend.plugin.ai_buddy.utils.onnx_embed import (
     list_onnx_embedding_options,
     start_onnx_download,
 )
-from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
 
 
 class AIBuddyKnowledgeBaseService:
@@ -191,6 +197,22 @@ class AIBuddyKnowledgeBaseService:
         )
         return await paging_data(db, knowledge_base_select)
 
+    async def wiki(
+        self, *, db: AsyncSession, pk: int, user_id: int, is_superuser: bool, query: AIBuddyKnowledgeWikiQueryParam
+    ) -> list[GetAIBuddyKnowledgeWikiPageDetail]:
+        """按后台知识库可见性选择查询身份，限制目录为所选知识库"""
+        base = await self.get(db=db, pk=pk, user_id=user_id, is_superuser=is_superuser)
+        return await ai_buddy_knowledge_service.wiki(
+            db=db,
+            user_id=base.user_id if is_superuser else user_id,
+            is_superuser=is_superuser,
+            base_id=pk,
+            topic=query.topic,
+            before_id=query.before_id,
+            effective_on=query.effective_on,
+            conditions=ai_buddy_knowledge_service.parse_conditions(scope=query.scope),
+        )
+
     async def create(
         self,
         *,
@@ -207,16 +229,14 @@ class AIBuddyKnowledgeBaseService:
         :return:
         """
         obj = self._normalize(obj=obj)
-        await load_ai_buddy_config(db, reindex_on_change=False)
-        await ai_buddy_knowledge_service.resolve_embed_binding(
-            db=db,
-            user_id=user_id,
-            provider_id=obj.provider_id,
-            model_id=obj.model_id,
-        )
+        await load_ai_buddy_config(db)
         if await ai_buddy_knowledge_base_dao.get_by_name(db, user_id, obj.name):
             raise errors.ConflictError(msg='知识库名称已存在')
-        return await ai_buddy_knowledge_base_dao.create(db, user_id, obj)
+        base = await ai_buddy_knowledge_base_dao.create(db, user_id, obj)
+        version = await ai_buddy_knowledge_index_service.plan(db=db, base=base)
+        version.active = True
+        await ai_buddy_knowledge_index_dao.add(db, version)
+        return base
 
     async def update(
         self,
@@ -237,28 +257,27 @@ class AIBuddyKnowledgeBaseService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        knowledge_base = await self.get(db=db, pk=pk, user_id=user_id, is_superuser=is_superuser)
-        if knowledge_base.user_id == SYSTEM_OWNER_USER_ID and not is_superuser:
-            raise errors.ForbiddenError(msg='系统内置知识库不允许修改')
-        obj = self._normalize(obj=obj)
-        await load_ai_buddy_config(db, reindex_on_change=False)
-        await ai_buddy_knowledge_service.resolve_embed_binding(
-            db=db,
-            user_id=knowledge_base.user_id,
-            provider_id=obj.provider_id,
-            model_id=obj.model_id,
+        knowledge_base = await ai_buddy_knowledge_service.get_managed_base(
+            db=db, pk=pk, user_id=user_id, is_superuser=is_superuser, lock=True
         )
+        if not {'provider_id', 'model_id'}.intersection(obj.model_fields_set):
+            obj = obj.model_copy(
+                update={'provider_id': knowledge_base.provider_id, 'model_id': knowledge_base.model_id}
+            )
+        obj = self._normalize(obj=obj)
+        if (knowledge_base.provider_id, knowledge_base.model_id) != (obj.provider_id, obj.model_id):
+            await load_ai_buddy_config(db)
+            await ai_buddy_knowledge_service.resolve_embed_binding(
+                db=db, user_id=knowledge_base.user_id, provider_id=obj.provider_id, model_id=obj.model_id
+            )
         existed = await ai_buddy_knowledge_base_dao.get_by_name(db, knowledge_base.user_id, obj.name)
         if existed and existed.id != pk:
             raise errors.ConflictError(msg='知识库名称已存在')
 
-        binding_changed = knowledge_base.provider_id != obj.provider_id or knowledge_base.model_id != obj.model_id
-        count = await ai_buddy_knowledge_base_dao.update(db, pk, obj)
-        if count > 0 and binding_changed:
-            await ai_buddy_knowledge_service.reindex_all(db=db, knowledge_base_id=pk, only_changed=True)
-        return count
+        return await ai_buddy_knowledge_base_dao.update(db, pk, obj)
 
-    async def delete(self, *, db: AsyncSession, pk: int, user_id: int, is_superuser: bool = False) -> int:
+    @staticmethod
+    async def delete(*, db: AsyncSession, pk: int, user_id: int, is_superuser: bool = False) -> int:
         """
         删除知识库及其文档
 
@@ -268,12 +287,13 @@ class AIBuddyKnowledgeBaseService:
         :param is_superuser: 是否为超级管理员
         :return:
         """
-        knowledge_base = await self.get(db=db, pk=pk, user_id=user_id, is_superuser=is_superuser)
-        if knowledge_base.user_id == SYSTEM_OWNER_USER_ID and not is_superuser:
-            raise errors.ForbiddenError(msg='系统内置知识库不允许删除')
-
+        await ai_buddy_knowledge_service.get_managed_base(
+            db=db, pk=pk, user_id=user_id, is_superuser=is_superuser, lock=True
+        )
         while documents := await ai_buddy_knowledge_dao.get_by_base_for_delete(db, pk):
             await ai_buddy_knowledge_service.delete_documents(db=db, documents=documents)
+        await ai_buddy_knowledge_strategy_dao.delete(db, pk)
+        await ai_buddy_knowledge_index_dao.delete(db, pk)
         return await ai_buddy_knowledge_base_dao.delete(db, pk)
 
     @staticmethod

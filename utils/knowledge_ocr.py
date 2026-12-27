@@ -1,8 +1,10 @@
+import hashlib
 import os
 import threading
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -43,6 +45,25 @@ def ocr_models_dir() -> Path:
     path = STATIC_DIR / 'ai_buddy' / 'ocr_models'
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+@lru_cache(maxsize=12)
+def _weight_revision(path: Path, size: int, modified: int) -> str:
+    """文件变更后才重新读取权重，跨实例以内容判断是否相同"""
+    with path.open('rb') as file:
+        return hashlib.file_digest(file, 'sha256').hexdigest()
+
+
+def ocr_onnx_revision() -> tuple[str, ...]:
+    """按已安装 ONNX 模型和配置标记识别版本"""
+    root = ocr_models_dir()
+    revisions = []
+    for name in (*_OCR_WEIGHT_FILES, 'config.yaml'):
+        path = root / name
+        if path.is_file():
+            stat = path.stat()
+            revisions.append(_weight_revision(path, stat.st_size, stat.st_mtime_ns))
+    return tuple(revisions)
 
 
 def _is_rapidocr_downloaded() -> bool:

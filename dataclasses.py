@@ -89,6 +89,18 @@ class KnowledgeHit:
     source: str | None
     content: str
     score: float
+    precise: bool = False
+    chunk_index: int = 0
+    collection: str = ''
+    stamp: str = ''
+    before: str = ''
+    after: str = ''
+    conditions: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def snippet(self) -> str:
+        """限制发给模型的命中片段长度"""
+        return self.content[:1600]
 
 
 @dataclass(frozen=True, slots=True)

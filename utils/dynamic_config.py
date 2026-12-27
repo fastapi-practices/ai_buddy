@@ -4,13 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.enums import StatusType
 from backend.core.conf import settings
-from backend.database.redis import redis_client
 from backend.plugin.ai_buddy.enums import (
     AIBuddyDocumentExtractBackend,
     AIBuddyEmbeddingBackend,
     AIBuddyOcrBackend,
 )
-from backend.plugin.ai_buddy.utils.knowledge_reindex import schedule_reindex
 from backend.plugin.core import check_plugin_installed_async
 from backend.utils.dynamic_config import load_config, str_to_bool
 
@@ -130,27 +128,16 @@ _AI_CONFIG_MAPPING: dict[str, Callable[[str], object]] = {
 }
 
 
-async def load_ai_buddy_config(db: AsyncSession, *, reindex_on_change: bool = True) -> None:
+async def load_ai_buddy_config(db: AsyncSession) -> None:
     """
     获取 AI 配置
 
     :param db: 数据库会话
-    :param reindex_on_change: 是否检测全局向量配置变更并调度重建
     :return:
     """
     if not await check_plugin_installed_async('config'):
         return
     await load_config(db, 'ai', _AI_CONFIG_MAPPING, 'AI_BUDDY_CONFIG_STATUS')
-    if not reindex_on_change:
-        return
-    fingerprint_key = f'{settings.PLUGIN_REDIS_PREFIX}:ai_buddy:embed-fp'
-    fingerprint = settings.AI_BUDDY_EMBEDDING_BACKEND
-    if fingerprint == AIBuddyEmbeddingBackend.onnx:
-        fingerprint += f'|{settings.AI_BUDDY_ONNX_EMBEDDING_MODEL.strip()}'
-    stored = await redis_client.get(fingerprint_key)
-    await redis_client.set(fingerprint_key, fingerprint)
-    if stored is not None and stored != fingerprint:
-        schedule_reindex()
 
 
 async def get_ai_buddy_config_snapshot(db: AsyncSession) -> tuple[StatusType, dict[str, str]]:

@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal, Self
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 
 from backend.common.schema import SchemaBase
 from backend.plugin.ai_buddy.enums import AIBuddyKnowledgeFileType
@@ -56,3 +57,31 @@ class GetAIBuddyKnowledgeDetail(AIBuddyKnowledgeSchemaBase):
     model_id: str | None = Field(None, description='向量化模型 ID')
     created_time: datetime = Field(description='创建时间')
     updated_time: datetime | None = Field(None, description='更新时间')
+
+
+class AIBuddyKnowledgePublicationParam(SchemaBase):
+    """维护检索可用性，不改变原件权限"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    status: Literal['reference', 'published', 'draft', 'withdrawn'] = Field('reference', description='文件状态')
+    scope: str | None = Field(None, max_length=256, description='适用范围')
+    effective_from: date | None = Field(None, description='生效日')
+    effective_until: date | None = Field(None, description='末日（含）')
+
+    @model_validator(mode='after')
+    def validate_dates(self) -> Self:
+        if self.effective_from and self.effective_until and self.effective_from > self.effective_until:
+            raise ValueError('有效期末日不能早于生效日')
+        return self
+
+
+class GetAIBuddyKnowledgePublicationDetail(AIBuddyKnowledgePublicationParam):
+    """知识文档问答适用条件详情"""
+
+
+class AIBuddyKnowledgeScope(SchemaBase):
+    """查询中的适用日期和已知业务条件，与权限独立"""
+
+    on: date = Field(description='制度适用日期')
+    conditions: dict[str, str] = Field(default_factory=dict, max_length=8, description='明确的适用条件')
