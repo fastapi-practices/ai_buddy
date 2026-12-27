@@ -1,20 +1,16 @@
 from collections.abc import Sequence
 from itertools import batched
-from time import perf_counter
 from typing import Any
 
-from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.enums import StatusType
 from backend.common.exception import errors
-from backend.common.log import log
 from backend.common.pagination import paging_data
 from backend.plugin.ai_buddy.crud.crud_default_model import ai_buddy_default_model_dao
 from backend.plugin.ai_buddy.crud.crud_model import ai_buddy_model_dao
 from backend.plugin.ai_buddy.crud.crud_provider import ai_buddy_provider_dao
 from backend.plugin.ai_buddy.enums import (
-    MODEL_INPUT_MODALITIES,
     AIBuddyModelCapability,
     AIBuddyModelKind,
     AIBuddyProviderType,
@@ -29,16 +25,11 @@ from backend.plugin.ai_buddy.schema.model import (
     UpdateAIBuddyModelParam,
     UpdateMyAIBuddyModelParam,
 )
-from backend.plugin.ai_buddy.schema.model_architecture import (
-    GetAIBuddyModelArchitectureSyncDetail,
-    GetAIBuddyModelArchitectureSyncSkippedDetail,
-)
 from backend.plugin.ai_buddy.service.model_architecture_service import (
     ai_buddy_model_architecture_service,
 )
 from backend.plugin.ai_buddy.service.provider_service import ai_buddy_provider_service
 from backend.plugin.ai_buddy.utils.model_catalog import (
-    normalize_capabilities,
     normalize_model_param,
     parse_model_capabilities,
     validate_model_binding,
@@ -193,14 +184,17 @@ class AIBuddyModelService:
         :param provider: 供应商
         :return:
         """
-        obj = normalize_model_param(obj)
         validate_model_binding(kind=obj.kind, provider_type=provider.type)
         if provider.type == AIBuddyProviderType.openrouter and '/' not in obj.model_id:
             raise errors.RequestError(msg='OpenRouter 模型 ID 必须包含供应商前缀，例如 openai/gpt-4o-mini')
         existed = await ai_buddy_model_dao.get_by_model_and_provider(db, obj.model_id, obj.provider_id)
         if existed:
             raise errors.ConflictError(msg='模型已存在')
-        return await ai_buddy_model_dao.create(db, obj)
+        baselines = await ai_buddy_model_architecture_service.fill_new_models(
+            providers={provider.id: provider},
+            items=[obj],
+        )
+        return await ai_buddy_model_dao.create(db, normalize_model_param(obj), baseline=baselines[0] or None)
 
     async def create(self, *, db: AsyncSession, obj: CreateAIBuddyModelParam) -> None:
         """
@@ -226,9 +220,13 @@ class AIBuddyModelService:
         """
         pairs: list[tuple[int, str]] = []
         pair_set: set[tuple[int, str]] = set()
-        items = [normalize_model_param(item) for item in obj.items]
+        items = obj.items
         provider_ids = list({item.provider_id for item in items})
-        providers = await ai_buddy_provider_dao.get_by_ids(db, provider_ids)
+        providers = [
+            provider
+            for ids in batched(provider_ids, 200)
+            for provider in await ai_buddy_provider_dao.get_by_ids(db, list(ids))
+        ]
         providers_by_id = {provider.id: provider for provider in providers}
         if len(providers_by_id) != len(provider_ids):
             raise errors.NotFoundError(msg='供应商不存在')
@@ -247,7 +245,17 @@ class AIBuddyModelService:
         existed_models = await ai_buddy_model_dao.get_by_provider_model_pairs(db, pairs)
         if existed_models:
             raise errors.ConflictError(msg='存在已添加的模型，请勿重复创建')
-        await ai_buddy_model_dao.bulk_create(db, [item.model_dump(mode='json') for item in items])
+        baselines = await ai_buddy_model_architecture_service.fill_new_models(
+            providers=providers_by_id,
+            items=items,
+            imported=True,
+        )
+        payloads = [
+            {**normalize_model_param(item).model_dump(mode='json'), 'architecture_baseline': baseline or None}
+            for item, baseline in zip(items, baselines, strict=True)
+        ]
+        for batch in batched(payloads, 200):
+            await ai_buddy_model_dao.bulk_create(db, list(batch))
 
     async def update(self, *, db: AsyncSession, pk: int, obj: UpdateAIBuddyModelParam) -> int:
         """
@@ -281,126 +289,8 @@ class AIBuddyModelService:
                 **obj.model_dump(),
                 'thinking_policy': ai_buddy_model.thinking_policy,
             })
-        return await ai_buddy_model_dao.update(db, pk, obj)
-
-    async def sync_backend_architecture(self, *, db: AsyncSession) -> GetAIBuddyModelArchitectureSyncDetail:
-        """
-        从 models.dev 同步所有后台模型的架构配置
-
-        :param db: 数据库会话
-        :return:
-        """
-        return await self._sync_architecture(db=db, owner_id=SYSTEM_OWNER_USER_ID)
-
-    async def sync_user_architecture(self, *, db: AsyncSession, user_id: int) -> GetAIBuddyModelArchitectureSyncDetail:
-        """
-        从 models.dev 同步当前用户模型的架构配置
-
-        :param db: 数据库会话
-        :param user_id: 用户 ID
-        :return:
-        """
-        return await self._sync_architecture(db=db, owner_id=user_id)
-
-    @staticmethod
-    async def _sync_architecture(*, db: AsyncSession, owner_id: int) -> GetAIBuddyModelArchitectureSyncDetail:  # ruff:ignore[complex-structure]
-        """
-        按模型归属同步架构配置
-
-        :param db: 数据库会话
-        :param owner_id: 模型归属用户 ID
-        :return:
-        """
-        started = perf_counter()
-        providers = await ai_buddy_provider_dao.get_all_owned(db, owner_id)
-        providers_by_id = {provider.id: provider for provider in providers}
-        models = await ai_buddy_model_dao.get_all_by_providers(db, list(providers_by_id))
-        result = GetAIBuddyModelArchitectureSyncDetail(updated_count=0, skipped=[])
-        if not models:
-            return result
-        queried = perf_counter()
-        catalog = await ai_buddy_model_architecture_service.fetch_catalog()
-        fetched = perf_counter()
-
-        updates: dict[int, UpdateAIBuddyModelParam] = {}
-        for model in models:
-            provider = providers_by_id[model.provider_id]
-            try:
-                current_kind = AIBuddyModelKind(model.kind)
-                suggestion = ai_buddy_model_architecture_service.get_suggestion(
-                    catalog=catalog,
-                    provider_type=AIBuddyProviderType(provider.type),
-                    model_id=model.model_id,
-                    current_kind=current_kind,
-                )
-                if not suggestion.model_dump(exclude={'source', 'last_updated'}, exclude_none=True):
-                    raise errors.RequestError(msg='models.dev 未提供可应用的模型架构信息')
-                kind = suggestion.kind or current_kind
-                capabilities = parse_model_capabilities(model.capabilities)
-                thinking_policy = model.thinking_policy
-                if kind == AIBuddyModelKind.chat:
-                    for capability, supported in (
-                        (AIBuddyModelCapability.tools, suggestion.tools),
-                        (AIBuddyModelCapability.thinking, suggestion.thinking),
-                    ):
-                        if supported is True and capability not in capabilities:
-                            capabilities.append(capability)
-                        elif supported is False and capability in capabilities:
-                            capabilities.remove(capability)
-                    if suggestion.thinking_policy is not None:
-                        thinking_policy = suggestion.thinking_policy.model_dump(mode='json')
-                        current_policy = model.thinking_policy
-                        current_default = (
-                            current_policy.get('default_level') if isinstance(current_policy, dict) else None
-                        )
-                        if current_default in thinking_policy['levels']:
-                            thinking_policy['default_level'] = current_default
-                    if AIBuddyModelCapability.thinking not in capabilities:
-                        thinking_policy = None
-                    capabilities = normalize_capabilities(capabilities)
-                else:
-                    capabilities = []
-                    thinking_policy = None
-                input_modalities = (
-                    model.input_modalities if suggestion.input_modalities is None else suggestion.input_modalities
-                )
-                if kind != current_kind and input_modalities is not None:
-                    input_modalities = [item for item in input_modalities if item in MODEL_INPUT_MODALITIES[kind]]
-                obj = UpdateAIBuddyModelParam(
-                    provider_id=model.provider_id,
-                    model_id=model.model_id,
-                    kind=kind,
-                    capabilities=capabilities,
-                    input_modalities=input_modalities,
-                    thinking_policy=thinking_policy,
-                    context_window=(
-                        model.context_window if suggestion.context_window is None else suggestion.context_window
-                    ),
-                    max_output_tokens=(
-                        model.max_output_tokens
-                        if suggestion.max_output_tokens is None
-                        else suggestion.max_output_tokens
-                    ),
-                    status=model.status,
-                )
-                validate_model_binding(kind=obj.kind, provider_type=provider.type)
-            except (errors.NotFoundError, errors.RequestError, ValidationError) as exc:
-                reason = exc.errors()[0]['msg'] if isinstance(exc, ValidationError) else exc.msg or '模型配置无效'
-                result.skipped.append(
-                    GetAIBuddyModelArchitectureSyncSkippedDetail(id=model.id, model_id=model.model_id, reason=reason)
-                )
-                continue
-            updates[model.id] = obj
-
-        result.updated_count = await ai_buddy_model_dao.update_architecture(db, updates)
-
-        finished = perf_counter()
-        log.info(
-            f'AI 模型架构同步耗时: owner={owner_id} query={(queried - started) * 1000:.2f}ms '
-            f'catalog={(fetched - queried) * 1000:.2f}ms apply={(finished - fetched) * 1000:.2f}ms '
-            f'models={len(models)} updated={result.updated_count} skipped={len(result.skipped)}'
-        )
-        return result
+        values = ai_buddy_model_architecture_service.prepare_edit(model=ai_buddy_model, obj=obj)
+        return await ai_buddy_model_dao.update(db, pk, values)
 
     @staticmethod
     async def delete(*, db: AsyncSession, obj: DeleteAIBuddyModelParam) -> int:
@@ -463,20 +353,7 @@ class AIBuddyModelService:
         )
         await self._create_for_provider(
             db=db,
-            obj=CreateAIBuddyModelParam(
-                provider_id=provider.id,
-                model_id=obj.model_id,
-                name=obj.name,
-                kind=obj.kind,
-                capabilities=obj.capabilities,
-                input_modalities=obj.input_modalities,
-                thinking_policy=obj.thinking_policy,
-                context_window=obj.context_window,
-                max_output_tokens=obj.max_output_tokens,
-                sort=obj.sort,
-                status=obj.status,
-                remark=obj.remark,
-            ),
+            obj=obj,
             provider=provider,
         )
 
@@ -520,7 +397,8 @@ class AIBuddyModelService:
         existed = await ai_buddy_model_dao.get_by_model_and_provider(db, payload.model_id, next_provider.id)
         if existed and existed.id != pk:
             raise errors.ConflictError(msg='模型已存在')
-        return await ai_buddy_model_dao.update(db, pk, payload)
+        values = ai_buddy_model_architecture_service.prepare_edit(model=model, obj=payload)
+        return await ai_buddy_model_dao.update(db, pk, values)
 
     async def delete_mine(self, *, db: AsyncSession, pk: int, user_id: int) -> int:
         """

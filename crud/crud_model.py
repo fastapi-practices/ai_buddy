@@ -4,14 +4,26 @@ from typing import Any
 
 from sqlalchemy import Select, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 from sqlalchemy_crud_plus import CRUDPlus
 
 from backend.plugin.ai_buddy.enums import AIBuddyModelCapability
-from backend.plugin.ai_buddy.model import AIBuddyModel, AIBuddyProvider
-from backend.plugin.ai_buddy.schema.model import CreateAIBuddyModelParam, UpdateAIBuddyModelParam
+from backend.plugin.ai_buddy.model import (
+    AIBuddyConversation,
+    AIBuddyCron,
+    AIBuddyDefaultModel,
+    AIBuddyKnowledge,
+    AIBuddyKnowledgeBase,
+    AIBuddyKnowledgeIndex,
+    AIBuddyModel,
+    AIBuddyProvider,
+)
+from backend.plugin.ai_buddy.schema.model import CreateAIBuddyModelParam
 from backend.plugin.ai_buddy.utils.model_catalog import has_model_capability
 from backend.plugin.ai_buddy.utils.ownership import SYSTEM_OWNER_USER_ID
 from backend.utils.timezone import timezone
+
+SYNC_BATCH_SIZE = 200
 
 
 class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
@@ -78,11 +90,10 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         if not pairs:
             return []
 
-        provider_ids = list({provider_id for provider_id, _ in pairs})
-        model_ids = list({model_id for _, model_id in pairs})
-        pair_set = set(pairs)
-        models = await self.select_models(db, provider_id__in=provider_ids, model_id__in=model_ids, deleted=0)
-        return [model for model in models if (model.provider_id, model.model_id) in pair_set]
+        models: list[AIBuddyModel] = []
+        for batch in batched(dict.fromkeys(pairs), SYNC_BATCH_SIZE):
+            models.extend((await self.get_by_bindings(db, set(batch))).values())
+        return models
 
     async def get_select(
         self,
@@ -174,18 +185,22 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
             filters['status'] = status
         return await self.select_models_order(db, ['sort', 'id'], ['asc', 'desc'], **filters)
 
-    async def create(self, db: AsyncSession, obj: CreateAIBuddyModelParam) -> AIBuddyModel:
+    async def create(
+        self, db: AsyncSession, obj: CreateAIBuddyModelParam, *, baseline: dict[str, Any] | None = None
+    ) -> AIBuddyModel:
         """
         创建模型
 
         :param db: 数据库会话
         :param obj: 创建模型参数
+        :param baseline: 目录自动填入的字段
         :return:
         """
         return await self.create_model(
             db,
             obj,
             flush=True,
+            architecture_baseline=baseline,
             thinking_policy=None if obj.thinking_policy is None else obj.thinking_policy.model_dump(mode='json'),
         )
 
@@ -207,7 +222,7 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         ]
         await self.bulk_create_models(db, payloads)
 
-    async def update(self, db: AsyncSession, pk: int, obj: UpdateAIBuddyModelParam) -> int:
+    async def update(self, db: AsyncSession, pk: int, obj: dict[str, Any]) -> int:
         """
         更新模型
 
@@ -216,30 +231,75 @@ class CRUDAIBuddyModel(CRUDPlus[AIBuddyModel]):
         :param obj: 更新模型参数
         :return:
         """
-        return await self.update_model_by_column(db, obj.model_dump(mode='json', exclude_unset=True), id=pk, deleted=0)
+        return await self.update_model_by_column(db, obj, id=pk, deleted=0)
 
-    async def update_architecture(self, db: AsyncSession, updates: dict[int, UpdateAIBuddyModelParam]) -> int:
-        """
-        分批锁定同步期间仍有效的模型，只更新架构字段
-
-        :param db: 数据库会话
-        :param updates: 按模型主键索引的更新参数
-        :return:
-        """
-        fields = {'kind', 'capabilities', 'input_modalities', 'thinking_policy', 'context_window', 'max_output_tokens'}
-        count = 0
-        for batch in batched(sorted(updates), 200):
-            stmt = (
-                select(self.model.id)
-                .where(self.model.id.in_(batch), self.model.deleted == 0)
-                .order_by(self.model.id)
-                .with_for_update()
+    async def get_sync_models(
+        self,
+        db: AsyncSession,
+        *,
+        owner_id: int,
+        provider_id: int | None = None,
+        after_id: int = 0,
+        model_ids: Sequence[int] | None = None,
+    ) -> list[tuple[AIBuddyModel, AIBuddyProvider]]:
+        """联表按归属分页，提交时只锁定本批选中的模型和供应商并重读最新值"""
+        if model_ids is not None and not model_ids:
+            return []
+        stmt = (
+            select(self.model, AIBuddyProvider)
+            .join(AIBuddyProvider, self.model.provider_id == AIBuddyProvider.id)
+            .options(
+                load_only(
+                    AIBuddyProvider.id,
+                    AIBuddyProvider.name,
+                    AIBuddyProvider.type,
+                    AIBuddyProvider.api_host,
+                    AIBuddyProvider.status,
+                )
             )
-            ids = await db.scalars(stmt)
-            payloads = [{'id': pk, **updates[pk].model_dump(mode='json', include=fields)} for pk in ids]
-            if payloads:
-                count += await self.bulk_update_models(db, payloads)
-        return count
+            .where(
+                self.model.deleted == 0,
+                self.model.id > after_id,
+                AIBuddyProvider.user_id == owner_id,
+                AIBuddyProvider.deleted == 0,
+            )
+            .order_by(self.model.id)
+            .limit(SYNC_BATCH_SIZE)
+        )
+        if provider_id is not None:
+            stmt = stmt.where(self.model.provider_id == provider_id)
+        if model_ids is not None:
+            stmt = stmt.where(self.model.id.in_(model_ids)).with_for_update().execution_options(populate_existing=True)
+        return [(model, provider) for model, provider in await db.execute(stmt)]
+
+    @staticmethod
+    async def get_type_references(db: AsyncSession, pairs: set[tuple[int, str]]) -> dict[tuple[int, str], list[str]]:
+        """分批按绑定对投影去重，仅返回受影响的业务类型，不暴露用户资料"""
+        references: dict[tuple[int, str], list[str]] = {}
+        for batch in batched(sorted(pairs), SYNC_BATCH_SIZE):
+            for table, reason in (
+                (AIBuddyDefaultModel, 'defaultModel'),
+                (AIBuddyKnowledgeBase, 'knowledge'),
+                (AIBuddyKnowledgeIndex, 'knowledge'),
+                (AIBuddyKnowledge, 'knowledge'),
+                (AIBuddyConversation, 'conversation'),
+                (AIBuddyCron, 'cron'),
+            ):
+                stmt = (
+                    select(table.provider_id, table.model_id)
+                    .where(table.deleted == 0, tuple_(table.provider_id, table.model_id).in_(batch))
+                    .distinct()
+                    .limit(len(batch))
+                )
+                for provider_id, model_id in await db.execute(stmt):
+                    reasons = references.setdefault((provider_id, model_id), [])
+                    if reason not in reasons:
+                        reasons.append(reason)
+        return references
+
+    async def update_architecture(self, db: AsyncSession, updates: list[dict[str, Any]]) -> int:
+        """对调用方已按归属锁定的一批模型仅写入有变化的列和同步基线"""
+        return await self.bulk_update_models(db, updates) if updates else 0
 
     async def delete(self, db: AsyncSession, pks: list[int]) -> int:
         """

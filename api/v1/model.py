@@ -21,7 +21,13 @@ from backend.plugin.ai_buddy.schema.model import (
     UpdateAIBuddyModelParam,
     UpdateMyAIBuddyModelParam,
 )
-from backend.plugin.ai_buddy.schema.model_architecture import GetAIBuddyModelArchitectureSyncDetail
+from backend.plugin.ai_buddy.schema.model_architecture import (
+    AIBuddyModelArchitecturePreviewParam,
+    AIBuddyModelArchitectureSyncParam,
+    GetAIBuddyModelArchitecturePreviewDetail,
+    GetAIBuddyModelArchitectureSyncDetail,
+)
+from backend.plugin.ai_buddy.service.model_architecture_service import ai_buddy_model_architecture_service
 from backend.plugin.ai_buddy.service.model_service import ai_buddy_model_service
 
 router = APIRouter()
@@ -83,14 +89,14 @@ async def get_my_ai_buddy_models(
 
 @router.post(
     '/me/architecture/sync',
-    summary='同步我的模型架构',
+    summary='同步我的模型能力',
     dependencies=[DependsJwtAuth, Depends(cache_evict(eviction_group='ai-model-options'), scope='function')],
 )
 async def sync_my_ai_buddy_models_architecture(
     request: Request,
     db: CurrentSessionTransaction,
 ) -> ResponseSchemaModel[GetAIBuddyModelArchitectureSyncDetail]:
-    data = await ai_buddy_model_service.sync_user_architecture(db=db, user_id=request.user.id)
+    data = await ai_buddy_model_architecture_service.sync_user(db=db, user_id=request.user.id)
     return response_base.success(data=data)
 
 
@@ -148,8 +154,26 @@ async def create_ai_buddy_model(db: CurrentSessionTransaction, obj: CreateAIBudd
 
 
 @router.post(
+    '/architecture/preview',
+    summary='预览平台模型能力变化',
+    dependencies=[Depends(RequestPermission('ai:model:edit')), DependsRBAC],
+)
+async def preview_ai_buddy_models_architecture(
+    request: Request,
+    db: CurrentSession,
+    obj: AIBuddyModelArchitecturePreviewParam,
+) -> ResponseSchemaModel[GetAIBuddyModelArchitecturePreviewDetail]:
+    data = await ai_buddy_model_architecture_service.preview(
+        db=db,
+        user_id=request.user.id,
+        provider_id=obj.provider_id,
+    )
+    return response_base.success(data=data)
+
+
+@router.post(
     '/architecture/sync',
-    summary='同步后台模型架构',
+    summary='应用已预览的平台模型能力变更',
     dependencies=[
         Depends(RequestPermission('ai:model:edit')),
         DependsRBAC,
@@ -157,9 +181,11 @@ async def create_ai_buddy_model(db: CurrentSessionTransaction, obj: CreateAIBudd
     ],
 )
 async def sync_ai_buddy_models_architecture(
+    request: Request,
     db: CurrentSessionTransaction,
+    obj: AIBuddyModelArchitectureSyncParam,
 ) -> ResponseSchemaModel[GetAIBuddyModelArchitectureSyncDetail]:
-    data = await ai_buddy_model_service.sync_backend_architecture(db=db)
+    data = await ai_buddy_model_architecture_service.apply(db=db, user_id=request.user.id, obj=obj)
     return response_base.success(data=data)
 
 
