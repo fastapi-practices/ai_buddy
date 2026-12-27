@@ -8,6 +8,8 @@
 
 可选的配套插件：`ai_buddy_group`（资源分组与可见性）和 `ai_buddy_billing`（价格、用量、余额和预算）。两者都通过 `depends_on` 依赖本插件，按需安装即可，不安装或停用不影响本插件独立运行
 
+管理后台按需安装对应扩展，桌面客户端使用同一安装包。分组权限由服务端执行，客户端直接使用有权访问的资源。只有服务端提供计费功能时，客户端才显示用量与计费入口并读取账户数据
+
 ## 插件类型
 
 - 应用级插件
@@ -25,6 +27,9 @@ AI_BUDDY_QDRANT_API_KEY=''
 AI_BUDDY_OPENSANDBOX_DOMAIN='127.0.0.1:8090'
 AI_BUDDY_OPENSANDBOX_API_KEY='ai-buddy-opensandbox-local'
 AI_BUDDY_OPENSANDBOX_PROTOCOL='http'
+AI_BUDDY_BAIDU_API_KEY=''
+AI_BUDDY_DOUBAO_API_KEY=''
+AI_BUDDY_BOCHA_API_KEY=''
 AI_BUDDY_EXA_API_KEY=''
 AI_BUDDY_KEENABLE_API_KEY=''
 AI_BUDDY_TAVILY_API_KEY=''
@@ -107,6 +112,9 @@ AI_BUDDY_QDRANT_API_KEY: str = ''
 AI_BUDDY_OPENSANDBOX_DOMAIN: str = ''
 AI_BUDDY_OPENSANDBOX_API_KEY: str = ''
 AI_BUDDY_OPENSANDBOX_PROTOCOL: Literal['http', 'https'] = 'http'
+AI_BUDDY_BAIDU_API_KEY: str = ''
+AI_BUDDY_DOUBAO_API_KEY: str = ''
+AI_BUDDY_BOCHA_API_KEY: str = ''
 AI_BUDDY_EXA_API_KEY: str = ''
 AI_BUDDY_KEENABLE_API_KEY: str = ''
 AI_BUDDY_TAVILY_API_KEY: str = ''
@@ -182,13 +190,13 @@ AI_BUDDY_MCP_OAUTH_REDIRECT_URI: str
 - `AI_BUDDY_UNSTRUCTURED_API_URL`：控制 Unstructured API 地址
 - `AI_BUDDY_DOC2X_API_URL`：控制 Doc2X API 地址
 - `AI_BUDDY_MISTRAL_API_URL`：控制 Mistral API 地址
-- `AI_BUDDY_EMBEDDING_BACKEND`：控制知识库未指定模型时的向量化方式
+- `AI_BUDDY_EMBEDDING_BACKEND`：控制新库及使用默认配置的候选方案的向量化方式
 - `AI_BUDDY_ONNX_EMBEDDING_MODEL`：控制 RAG 默认使用的本地 ONNX 向量模型
 - `AI_BUDDY_OCR_BACKEND`：控制后台管理的服务端 OCR 后端，可选 `paddleocr`、`onnx`、`vision`、`mistral`，不包含服务器系统 OCR，也不会自动回退
 - `AI_BUDDY_RAG_CHUNK_CHARS`：控制知识切片的字符长度
 - `AI_BUDDY_RAG_CHUNK_OVERLAP`：控制相邻知识切片的重叠字符数
 - `AI_BUDDY_RAG_TOP_K`：控制知识语义检索返回的条数
-- `AI_BUDDY_QDRANT_COLLECTION`：控制知识向量写入的 Qdrant 集合名称
+- `AI_BUDDY_QDRANT_COLLECTION`：控制新版本的 Qdrant 集合前缀，修改后旧版本仍读取原集合
 - `AI_BUDDY_AGENT_INSTRUMENTATION_ENABLED`：控制是否用 Pydantic AI 原生 OTel 追踪主代理、子代理、模型请求和工具调用，省略消息正文与二进制内容
 - `AI_BUDDY_AGENT_INCLUDE_TOOL_RETURN_SCHEMAS`：控制是否把工具返回结构告知模型
 - `AI_BUDDY_AGENT_THREAD_EXECUTOR_MAX_WORKERS`：控制同步工具共享线程池的最大线程数
@@ -235,6 +243,18 @@ AI_BUDDY_MCP_OAUTH_REDIRECT_URI: str
 4. 云端工作模式使用自部署的 OpenSandbox 和 Kata。上线前替换示例密钥，确认工作容器使用 `kata` 运行时且无法访问外网。桌面端可在通用设置中启用本地沙箱
 5. 按需开启 `AI_BUDDY_AGENT_DURABILITY_ENABLED` 保存步骤快照，同时启用 `AI_BUDDY_AGENT_DURABILITY_RECOVERY_ENABLED` 后可自动续跑符合条件的中断任务
 
+已有环境升级联网搜索时，按主键模式执行[自增增量脚本](sql/postgresql/upgrade_web_search.sql)或[雪花增量脚本](sql/postgresql/upgrade_web_search_snowflake.sql)。两个脚本都只补缺少的参数。新安装由初始化脚本写入。后台 AI 配置中的「搜索引擎配置」可维护引擎、密钥、域名和用量。系统参数中的 AI 配置优先于环境变量
+
+- 客户端输入框的「联网搜索」默认关闭，关闭时不加载搜索与网页读取工具。开启后由 AI 按需检索，内部问题优先使用授权知识库。开关沿用客户端偏好，涉及机密时请同时检查已授权的 MCP、工作区和其他网络工具
+- 在「搜索引擎配置」填写密钥并设置优先级。默认仅国内，按百度千帆、豆包搜索、博查的顺序尝试。豆包使用联网搜索 Custom 版 API Key。清空优先级可保留密钥并移出搜索顺序，旧版本已停用的服务升级后优先级留空。免密钥的 Keenable 和 DuckDuckGo 默认不参与调度，使用前需设置优先级并确认搜索范围
+- 在「搜索策略」统一选择搜索方式。智能搜索每轮最多调用三次，深度搜索默认最多五次，均要求模型支持工具调用。模型原生搜索需供应商支持，无法应用本地检索词过滤、区域、域名和统计规则，设置屏蔽域名时不可选
+- 服务端搜索使用模型生成的公开检索词，拦截常见敏感信息并过滤返回域名。过滤规则无法识别全部企业秘密
+- 搜索统计只保存每日聚合数据，保留七天，当天展示调用量、响应耗时、失败率和按千次调用单价估算的费用。费用不含原生搜索、模型调用和第三方套餐折扣
+
+已有 PostgreSQL 库升级前请先执行[模型能力增量脚本](sql/postgresql/upgrade_model_architecture.sql)，再配套更新后端和管理端。已启用计费插件的环境请一并更新计费插件和任务进程
+
+在「模型服务」中，供应商拉取负责发现模型，新建和批量添加时仅按可信目录补全空缺。已有模型通过「同步模型能力」预览差异，默认范围为当前供应商。预览仅限本人使用，十分钟内有效，提交后失效。人工配置、来源不明的已有值、兼容网关和类型变更需要逐项确认。已被业务引用的模型不能通过同步更改类型。同步不修改价格、启停状态或知识库索引
+
 在 AI Buddy 插件根目录执行以下任一命令，`uv run` 会自动准备脚本依赖。脚本按 `--database-url`、`TEST_DATABASE_URL`、后端开发环境（`ENVIRONMENT=dev`）数据库配置的顺序选择连接，请先确认目标是测试库
 
 ```bash
@@ -247,6 +267,8 @@ uv run scripts/import_test_data.py --mode snow
 ```
 
 脚本校验主键模式后，在同一事务中执行 `sql/postgresql/test_data/auto` 或 `sql/postgresql/test_data/snow` 下的 6 份 SQL。重复导入保留已有资源，任一脚本失败时整批回滚
+
+在「知识库 → 索引版本」估算费用、准备并发布检索方案。新建时可自动选择模型或仅使用关键词。修改候选方案后，已有版本继续服务。使用早期索引表且缺少 `details` 列或仍有旧版非空样本列的环境须先运行 [PostgreSQL 增量脚本](sql/postgresql/upgrade_knowledge_index.sql)。操作步骤见[知识库升级与发布](knowledge.md)
 
 ### MCP 配置与共享
 
